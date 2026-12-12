@@ -11,7 +11,7 @@ export function Brand({ collapsed = false }: { collapsed?: boolean }) {
         <div className="min-w-0">
           <p className="text-sm font-semibold tracking-[0.22em] text-zinc-50">MONARCH</p>
           <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-zinc-500">
-            Control Plane <span className="text-zinc-700">·</span> v0.1.0
+            Control Plane <span className="text-zinc-700">·</span> v0.1.1
           </p>
         </div>
       ) : null}

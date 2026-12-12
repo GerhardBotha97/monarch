@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Monarch Gateway API
-  version: 0.1.0
+  version: 0.1.1
   description: >-
     Management and governance API for the Monarch control plane. The Strix-only
     MVP exposes authenticated administration of the declarative tool registry,

@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	Version             = "0.1.0"
+	Version             = "0.1.1"
 	DefaultHTTPAddr     = ":8080"
 	DefaultPublicOrigin = "http://localhost:8088"
 )

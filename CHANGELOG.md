@@ -6,6 +6,10 @@ All notable changes to Monarch are documented here. The format follows
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.1] - 2026-12-12
+
 ### Added
 
 - Self-hosting guide in `DEPLOYMENT.md` covering Docker Compose, TLS, secrets, backups, upgrades and
@@ -82,5 +86,6 @@ All notable changes to Monarch are documented here. The format follows
   validation are not complete.
 - Kubernetes and OIDC assets require environment-specific validation.
 
-[Unreleased]: https://github.com/GerhardBotha97/monarch/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/GerhardBotha97/monarch/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/GerhardBotha97/monarch/releases/tag/v0.1.1
 [0.1.0]: https://github.com/GerhardBotha97/monarch/releases/tag/v0.1.0

@@ -287,10 +287,10 @@ implementation.
 From the repository root:
 
 ```bash
-docker build -f apps/gateway/Dockerfile -t registry.example.com/monarch-gateway:0.1.0 .
-docker build -f apps/web/Dockerfile -t registry.example.com/monarch-web:0.1.0 .
-docker push registry.example.com/monarch-gateway:0.1.0
-docker push registry.example.com/monarch-web:0.1.0
+docker build -f apps/gateway/Dockerfile -t registry.example.com/monarch-gateway:0.1.1 .
+docker build -f apps/web/Dockerfile -t registry.example.com/monarch-web:0.1.1 .
+docker push registry.example.com/monarch-gateway:0.1.1
+docker push registry.example.com/monarch-web:0.1.1
 ```
 
 ### 8.2 Prepare the manifests

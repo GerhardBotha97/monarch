@@ -40,7 +40,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gateway
-          image: monarch-gateway:0.1.0
+          image: monarch-gateway:0.1.1
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

@@ -1,6 +1,6 @@
 # Monarch platform architecture
 
-Status: implemented v0.1.0 control plane
+Status: implemented v0.1.1 control plane
 Last updated: 2026-12-12
 
 ## 1. Components

@@ -3,7 +3,7 @@
 > **Superseded.** This document describes the initial Strix-only MVP. The implemented platform is
 > documented in [`platform.md`](platform.md).
 
-Status: implemented foundation, v0.1.0
+Status: implemented foundation, v0.1.1
 Scope owner: Monarch control plane
 Last updated: 2026-12-12
 

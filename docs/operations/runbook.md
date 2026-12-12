@@ -1,4 +1,4 @@
-# Monarch operations runbook (v0.1.0)
+# Monarch operations runbook (v0.1.1)
 
 Assumes a single trusted Docker Compose host. Kubernetes notes are at the end. For a step-by-step
 self-hosting guide, see [`DEPLOYMENT.md`](../../DEPLOYMENT.md).

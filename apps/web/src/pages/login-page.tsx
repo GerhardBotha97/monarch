@@ -114,7 +114,7 @@ export function LoginPage() {
         <div className="max-w-xl space-y-8">
           <div className="space-y-4">
             <p className="text-xs font-semibold uppercase tracking-[0.22em] text-amber-400/90">
-              Monarch v0.1.0 — Control Plane
+              Monarch v0.1.1 — Control Plane
             </p>
             <h1 className="text-4xl font-semibold leading-[1.12] tracking-tight text-zinc-50 xl:text-5xl">
               One governed plane for security assessment tooling.
@@ -282,7 +282,7 @@ export function LoginPage() {
               Authentication attempts are rate limited and recorded in the audit log.
             </p>
             <p className="text-[10px] uppercase tracking-[0.16em] text-zinc-700">
-              Authorized use only · Monarch v0.1.0
+              Authorized use only · Monarch v0.1.1
             </p>
           </div>
         </div>

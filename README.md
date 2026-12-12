@@ -3,7 +3,7 @@
 [![CI](https://github.com/GerhardBotha97/monarch/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/GerhardBotha97/monarch/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Modular security-tooling control plane — v0.1.0**
+**Modular security-tooling control plane — v0.1.1**
 
 > **Status: public preview.** This is a lab/demo control plane, not production-ready. The optional
 > lab profile requires Docker socket access and must not be exposed to untrusted users. See
@@ -419,7 +419,7 @@ generation drift checks, web builds, container builds and the Compose E2E suite.
 - [Changelog](CHANGELOG.md).
 - [License](LICENSE).
 
-**Monarch v0.1.0 — Control Plane.** Core management and governance plane; the optional lab profile
+**Monarch v0.1.1 — Control Plane.** Core management and governance plane; the optional lab profile
 runs only against the fixed local Juice Shop fixture.
 
 ---
