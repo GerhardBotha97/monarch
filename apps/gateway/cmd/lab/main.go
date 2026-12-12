@@ -181,8 +181,9 @@ type llmOverride struct {
 }
 
 type startRequest struct {
-	Target          string   `json:"target"`
-	Mode            string   `json:"mode"`
+	Target         string   `json:"target"`
+	AllowedTargets []string `json:"allowed_targets,omitempty"`
+	Mode           string   `json:"mode"`
 	MaxTurns        int      `json:"max_turns"`
 	MaxBudget       float64  `json:"max_budget"`
 	FailOn          string   `json:"fail_on"`
@@ -249,13 +250,25 @@ func artexModel(raw string) (string, string) {
 	}
 }
 
+func (c *controller) policyFor(values []string) (labpkg.TargetPolicy, error) {
+	if len(values) == 0 {
+		return c.targetPolicy, nil
+	}
+	return labpkg.NewTargetPolicy(values)
+}
+
 func (c *controller) startRun(w http.ResponseWriter, r *http.Request) {
 	var request startRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&request); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
 		return
 	}
-	target, err := c.targetPolicy.Validate(request.Target)
+	policy, err := c.policyFor(request.AllowedTargets)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid target allowlist"})
+		return
+	}
+	target, err := policy.Validate(request.Target)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return

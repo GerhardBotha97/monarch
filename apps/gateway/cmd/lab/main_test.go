@@ -1,6 +1,37 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	labpkg "github.com/monarch-security/monarch/apps/gateway/internal/lab"
+)
+
+func TestPolicyForRequestTargets(t *testing.T) {
+	base, err := labpkg.NewTargetPolicy([]string{"http://juice-shop:3000"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller := &controller{targetPolicy: base}
+
+	requestPolicy, err := controller.policyFor([]string{"https://example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := requestPolicy.Validate("https://example.com"); err != nil {
+		t.Fatalf("request target rejected: %v", err)
+	}
+	if _, err := requestPolicy.Validate("http://juice-shop:3000"); err == nil {
+		t.Fatal("request policy should not include the controller fallback")
+	}
+
+	fallbackPolicy, err := controller.policyFor(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fallbackPolicy.Validate("http://juice-shop:3000"); err != nil {
+		t.Fatalf("fallback target rejected: %v", err)
+	}
+}
 
 func TestStrixModel(t *testing.T) {
 	cases := map[string]string{

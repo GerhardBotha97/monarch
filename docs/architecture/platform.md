@@ -98,7 +98,7 @@ and version registration write audit rows in the same transaction.
 `tool_configurations`, `allowlists`, `allowlist_entries`, `engagements`, `policies`,
 `policy_versions`, `runs`, `run_logs`, `run_events`, `jobs`, `artifacts`, `audit_events`,
 `notification_channels`, `notification_deliveries`, `oidc_states`, `oidc_identities`,
-`system_settings`.
+`system_settings`, `lab_targets`.
 
 Primary keys are UUIDs except append-only log/event IDs (bigserial). Timestamps are UTC. Foreign keys
 restrict historical deletion. Workspace scoping is enforced in every query and by PostgreSQL
@@ -121,9 +121,11 @@ The `lab` Compose profile adds OWASP Juice Shop, a Strix CLI image, a restricted
 separate pinned Artex stack. It exists for authorized local testing of the registry/reporting flows
 with real external tools.
 
-- Target is selected from `MONARCH_LAB_ALLOWED_TARGETS` (absolute http/https URLs); the gateway and
-  controller both reject unlisted origins, credentials, queries and fragments. Juice Shop remains
-  the default approved target. No arbitrary command is accepted.
+- The target allowlist lives in PostgreSQL (`lab_targets`). `MONARCH_LAB_ALLOWED_TARGETS` seeds it
+  when the table is empty; administrators add or remove targets at runtime from the Lab page. The
+  gateway validates the selection, sends the current allowlist with the launch, and the controller
+  validates it again. Unlisted origins, credentials, queries and fragments are rejected. Juice Shop
+  remains the default seeded target. No arbitrary command is accepted.
 - `lab-controller` owns a Docker socket and creates one Strix container per run with a 2 GB/2 CPU
   limit, fixed scan modes and a named run volume. It exposes only status/start/stop/logs/findings.
   Strix sandboxes are labelled with the run ID; cancel kills the CLI container and removes those

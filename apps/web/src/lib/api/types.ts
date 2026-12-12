@@ -275,6 +275,16 @@ export type LabLLMConfig = {
   updated_at?: string;
 };
 
+export type LabTarget = {
+  id: string;
+  workspace_id: string;
+  url: string;
+  label: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
 export type LabStatus = {
   enabled: boolean;
   controller: boolean;

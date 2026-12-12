@@ -17,6 +17,7 @@ the [known limitations](../README.md#known-limitations).
 | Workspace client IP allowlist | Enabled lists require a match. Entries are validated IPs or CIDRs and compared with `net.ParseIP`/`net.ParseCIDR` containment, not exact strings. |
 | User allowlist | Enabled lists require the authenticated user ID or email to match. Applied to browser sessions and API-key owners. |
 | Tool allowlist | Enabled lists require a report-import tool slug to match. |
+| Lab target allowlist | Runtime targets are stored in PostgreSQL, require `settings:manage` to add or remove, and are audited. The gateway and controller both reject unlisted origins, credentials, queries and fragments. |
 | Engagement gate | Report imports may reference only approved engagements that are valid on the current UTC date. |
 | Report import | The envelope must be a JSON object; `schema_version` must match the tool when supplied; `findings` must be an array of objects with a recognized severity and a title/name/id. The artifact, run, run event and audit row commit atomically. `Idempotency-Key` is unique per workspace. |
 | Report integrity | New artifacts store the exact submitted bytes in `content_bytes`; `sha256` and `size_bytes` are computed over those bytes and export returns them. |
@@ -57,8 +58,8 @@ The code-level checks live with the implementation:
 - `apps/gateway/internal/database/report_validation_test.go` — report envelope validation.
 - `apps/gateway/internal/database/policies_test.go` — allowlist entry validation.
 - `apps/gateway/internal/database/completion_integration_test.go` — worker lease fencing, concurrent
-  run-log appends, report workspace isolation, login-rate windows and RLS enforcement against a
-  disposable PostgreSQL database.
+  run-log appends, report workspace isolation, login-rate windows, RLS enforcement and lab-target
+  seed/CRUD against a disposable PostgreSQL database.
 - `apps/gateway/internal/apikeys/service_integration_test.go` — API-key permissions follow the
   owner's current roles and a disabled owner invalidates the key.
 - `apps/gateway/internal/api/report_signature_test.go` — HMAC verification and replay-window checks.

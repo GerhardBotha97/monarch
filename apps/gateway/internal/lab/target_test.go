@@ -57,3 +57,16 @@ func TestTargetPolicyRequiresAnEntry(t *testing.T) {
 		t.Fatal("expected IPv4 host scope")
 	}
 }
+
+func TestNormalizeTarget(t *testing.T) {
+	got, err := NormalizeTarget("HTTP://Juice-Shop:3000/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "http://juice-shop:3000" {
+		t.Fatalf("normalized target = %q", got)
+	}
+	if _, err := NormalizeTarget("file:///etc/passwd"); err == nil {
+		t.Fatal("expected non-http target to be rejected")
+	}
+}

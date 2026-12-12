@@ -1059,6 +1059,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lab/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the runtime lab target allowlist */
+        get: operations["listLabTargets"];
+        put?: never;
+        /** Add a lab target at runtime */
+        post: operations["createLabTarget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lab/targets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a lab target */
+        delete: operations["deleteLabTarget"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lab/strix/runs": {
         parameters: {
             query?: never;
@@ -1829,6 +1866,21 @@ export interface components {
             base_url?: string;
             api_key_hint?: string;
             updated_at?: string;
+        };
+        LabTarget: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            workspace_id: string;
+            url: string;
+            label: string;
+            enabled: boolean;
+            /** Format: uuid */
+            created_by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         LabStrixRun: {
             id: string;
@@ -3593,6 +3645,79 @@ export interface operations {
                     "application/json": components["schemas"]["LabStatus"];
                 };
             };
+        };
+    };
+    listLabTargets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Targets */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        targets?: components["schemas"]["LabTarget"][];
+                    };
+                };
+            };
+        };
+    };
+    createLabTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Absolute http(s) URL without credentials, query or fragment. */
+                    url: string;
+                    label?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Target added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabTarget"];
+                };
+            };
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    deleteLabTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Target removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     listLabStrixRuns: {

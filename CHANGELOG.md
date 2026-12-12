@@ -18,6 +18,8 @@ All notable changes to Monarch are documented here. The format follows
   per-connection workspace setting.
 - Lab target allowlist (`MONARCH_LAB_ALLOWED_TARGETS`) so Strix and Artex can assess approved
   targets other than Juice Shop.
+- Runtime lab target management: PostgreSQL-backed targets with Lab UI/API add and remove, audited
+  and seeded from the environment on first start.
 - Normalized report envelope JSON Schema, HMAC signing for report imports, and a standard-library
   Python reference adapter.
 - RLS, login-rate, report-signature and lab-target test coverage.

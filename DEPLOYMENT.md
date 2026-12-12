@@ -98,7 +98,8 @@ Notes:
   administrator password.
 - `MONARCH_LAB_ENABLED=false` keeps the lab API surface disabled. The lab profile is not started by
   `make up` in any case, but disable it explicitly on production hosts. If the lab profile is
-  enabled, restrict `MONARCH_LAB_ALLOWED_TARGETS` to hosts you are authorized to test.
+  enabled, `MONARCH_LAB_ALLOWED_TARGETS` seeds the runtime target list; keep only hosts you are
+  authorized to test and manage further targets from **Lab → Targets**.
 - `MONARCH_RUNTIME_PASSWORD` is applied by the `migrate` service to the non-owner
   `monarch_runtime` role. Compose starts the gateway and worker with
   `MONARCH_RUNTIME_DATABASE_URL`, so the owner database credential is not used by the application.

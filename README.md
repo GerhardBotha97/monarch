@@ -51,6 +51,7 @@ through a controller allowlist; arbitrary targets and commands are rejected.
 | Docker Compose deployment | ✅ |
 | Kubernetes manifests and network policies | ✅ (manifests provided, not cluster-tested here) |
 | Lab-only Strix + Artex + Juice Shop profile | ✅ (Docker socket required; isolated network; approved targets only) |
+| Runtime lab target allowlist (add/remove without restart) | ✅ |
 | Runtime lab LLM credentials, encrypted in PostgreSQL | ✅ |
 | Live Strix console and findings dashboard | ✅ |
 | Lab assessment promotion to Runs/Reports/Engagements | ✅ |
@@ -138,10 +139,10 @@ Compose project, and OWASP Juice Shop as the default target. It is **not** start
 never be exposed to untrusted users: Strix and the Artex runner need host Docker socket access so they
 can create their own sandbox containers.
 
-Targets come from `MONARCH_LAB_ALLOWED_TARGETS` (comma-separated absolute http/https URLs). Add a
-container or an authorized host to that list and restart the gateway and lab controller to scan it.
-The controller and gateway both reject targets outside the list, as well as URLs with credentials,
-queries or fragments.
+Targets are stored in PostgreSQL. `MONARCH_LAB_ALLOWED_TARGETS` (comma-separated absolute http/https
+URLs) seeds the list on first start; after that, administrators add or remove targets from
+**Lab → Targets** without restarting. The gateway and controller both reject unlisted targets, as well
+as URLs with credentials, queries or fragments.
 
 ```bash
 make lab-up
@@ -171,8 +172,8 @@ Services/links:
 | Artex console | http://localhost:8787 |
 | Strix | launched from **Lab → Start Strix** |
 
-The Lab page starts only a predefined Strix scan or Artex task against an entry in
-`MONARCH_LAB_ALLOWED_TARGETS`; there is no free-form target input. The **Run output** console streams
+The Lab page starts only a predefined Strix scan or Artex task against an entry in the runtime
+target allowlist; there is no free-form target input. The **Run output** console streams
 Strix's filtered agent
 progress — turns, tools, LLM calls, coverage and findings — from its internal `strix.log`. Strix and
 Artex findings are auto-imported as Monarch reports when the scan or task finishes; manual import

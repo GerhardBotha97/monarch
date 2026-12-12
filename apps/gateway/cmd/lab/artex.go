@@ -126,7 +126,12 @@ func (c *controller) startArtexRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
 		return
 	}
-	target, err := c.targetPolicy.Validate(request.Target)
+	policy, err := c.policyFor(request.AllowedTargets)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid target allowlist"})
+		return
+	}
+	target, err := policy.Validate(request.Target)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return

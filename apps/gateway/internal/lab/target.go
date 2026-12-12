@@ -106,6 +106,15 @@ func ValidateTarget(raw string, allowed []string) (string, error) {
 	return policy.Validate(raw)
 }
 
+// NormalizeTarget validates a single lab target and returns its canonical form.
+func NormalizeTarget(raw string) (string, error) {
+	target, err := parseTarget(raw)
+	if err != nil {
+		return "", err
+	}
+	return target.String(), nil
+}
+
 func parseTarget(raw string) (normalizedTarget, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil {

@@ -19,8 +19,13 @@ func (s *Server) labStatus(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.logger.Warn("cannot read lab LLM settings", "error", err)
 	}
+	targets, targetErr := s.labTargetURLs(r.Context())
+	if targetErr != nil {
+		s.logger.Warn("cannot read lab targets; using environment seed", "error", targetErr)
+		targets = s.cfg.LabAllowedTargets
+	}
 	if !s.cfg.LabEnabled || s.lab == nil {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"enabled": false, "juice_shop_url": s.cfg.JuiceShopURL, "artex_url": s.cfg.ArtexURL, "allowed_targets": s.cfg.LabAllowedTargets, "llm": labLLMView(settings, false, "", "")})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"enabled": false, "juice_shop_url": s.cfg.JuiceShopURL, "artex_url": s.cfg.ArtexURL, "allowed_targets": targets, "llm": labLLMView(settings, false, "", "")})
 		return
 	}
 	status, err := s.lab.Status(r.Context())
@@ -28,7 +33,7 @@ func (s *Server) labStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"enabled": true, "controller": false, "error": "lab controller is not running",
 			"juice_shop_url": s.cfg.JuiceShopURL, "artex_url": s.cfg.ArtexURL,
-			"allowed_targets": s.cfg.LabAllowedTargets,
+			"allowed_targets": targets,
 			"llm":             labLLMView(settings, false, "", ""),
 		})
 		return
@@ -36,14 +41,11 @@ func (s *Server) labStatus(w http.ResponseWriter, r *http.Request) {
 	envKey := status.LLMKey
 	status.LLMKey = status.LLMKey || settings.APIKeyCiphertext != ""
 	status.StrixReady = status.Docker && status.StrixImage && status.StrixLLM && status.LLMKey && status.JuiceShop
-	if len(status.AllowedTargets) == 0 {
-		status.AllowedTargets = s.cfg.LabAllowedTargets
-	}
-	allowedTargets := status.AllowedTargets
+	status.AllowedTargets = targets
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"enabled": true, "controller": true, "controller_status": status,
 		"juice_shop_url": s.cfg.JuiceShopURL, "artex_url": s.cfg.ArtexURL,
-		"allowed_targets": allowedTargets,
+		"allowed_targets": targets,
 		"llm":             labLLMView(settings, envKey, status.LLMModel, status.LLMBase),
 	})
 }
@@ -211,7 +213,16 @@ func (s *Server) labStartStrix(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	target, err := lab.ValidateTarget(request.Target, s.cfg.LabAllowedTargets)
+	targets, err := s.labTargetURLs(r.Context())
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if len(targets) == 0 {
+		httpx.WriteError(w, r, httpx.NewValidationError("no approved lab targets are configured"))
+		return
+	}
+	target, err := lab.ValidateTarget(request.Target, targets)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewValidationError("%s", err.Error()))
 		return
@@ -232,13 +243,14 @@ func (s *Server) labStartStrix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run, err := s.lab.Start(r.Context(), lab.StrixOptions{
-		Target:      target,
-		Mode:        mode,
-		MaxTurns:    request.MaxTurns,
-		MaxBudget:   request.MaxBudget,
-		FailOn:      request.FailOn,
-		Instruction: request.Instruction,
-		Skills:      request.Skills,
+		Target:         target,
+		AllowedTargets: targets,
+		Mode:           mode,
+		MaxTurns:       request.MaxTurns,
+		MaxBudget:      request.MaxBudget,
+		FailOn:         request.FailOn,
+		Instruction:    request.Instruction,
+		Skills:         request.Skills,
 	}, credentials)
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadGateway, "urn:monarch:errors:lab", "Lab controller error", err.Error())
@@ -398,12 +410,22 @@ func (s *Server) labStartArtex(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	target, err := lab.ValidateTarget(options.Target, s.cfg.LabAllowedTargets)
+	targets, err := s.labTargetURLs(r.Context())
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	if len(targets) == 0 {
+		httpx.WriteError(w, r, httpx.NewValidationError("no approved lab targets are configured"))
+		return
+	}
+	target, err := lab.ValidateTarget(options.Target, targets)
 	if err != nil {
 		httpx.WriteError(w, r, httpx.NewValidationError("%s", err.Error()))
 		return
 	}
 	options.Target = target
+	options.AllowedTargets = targets
 	credentials, err := s.labCredentials(r.Context())
 	if err != nil {
 		httpx.WriteError(w, r, err)

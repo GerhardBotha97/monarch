@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
-  Ban, ExternalLink, FlaskConical, KeyRound, Loader2, Play, RefreshCw, ShieldAlert, Terminal, Trash2, Upload,
+  Ban, ExternalLink, FlaskConical, KeyRound, Loader2, Play, Plus, RefreshCw, ShieldAlert, Terminal, Trash2, Upload,
 } from "lucide-react";
 import { PageHeader } from "../components/page-header";
 import { StateBadge } from "../components/state-badge";
@@ -16,7 +16,7 @@ import { Field } from "../components/ui/field";
 import { Input, Select, Textarea } from "../components/ui/input";
 import { Skeleton } from "../components/ui/skeleton";
 import { useAuth } from "../features/auth/useAuth";
-import { cancelArtexRun, cancelStrixRun, clearLabLLM, importArtexFindings, importStrixFindings, labStatus, listArtexRuns, listStrixRuns, saveLabLLM, startArtexRun, startStrixRun, strixEventURL } from "../features/lab/api";
+import { cancelArtexRun, cancelStrixRun, clearLabLLM, createLabTarget, deleteLabTarget, importArtexFindings, importStrixFindings, labStatus, listArtexRuns, listLabTargets, listStrixRuns, saveLabLLM, startArtexRun, startStrixRun, strixEventURL } from "../features/lab/api";
 import { errorMessage } from "../lib/api/client";
 import { formatRelative } from "../lib/format";
 import type { Artifact, LabRun } from "../lib/api/types";
@@ -27,6 +27,8 @@ export function LabPage() {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<"quick" | "standard" | "deep">("quick");
   const [target, setTarget] = useState("");
+  const [newTargetURL, setNewTargetURL] = useState("");
+  const [newTargetLabel, setNewTargetLabel] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [streamState, setStreamState] = useState<"idle" | "connecting" | "live" | "closed" | "error">("idle");
@@ -49,6 +51,7 @@ export function LabPage() {
   const [artexImported, setArtexImported] = useState<Artifact | null>(null);
 
   const status = useQuery({ queryKey: ["lab-status"], queryFn: labStatus, refetchInterval: 15_000 });
+  const labTargets = useQuery({ queryKey: ["lab-targets"], queryFn: listLabTargets, enabled: status.data?.enabled === true });
   const runs = useQuery({ queryKey: ["lab-runs"], queryFn: listStrixRuns, enabled: status.data?.controller === true, refetchInterval: 5000 });
   const artexRuns = useQuery({ queryKey: ["lab-artex-runs"], queryFn: listArtexRuns, enabled: status.data?.controller === true && status.data?.controller_status?.artex === true, refetchInterval: 8000 });
   const start = useMutation({
@@ -123,15 +126,35 @@ export function LabPage() {
       void queryClient.invalidateQueries({ queryKey: ["metrics-summary"] });
     },
   });
+  const addTarget = useMutation({
+    mutationFn: () => createLabTarget({ url: newTargetURL.trim(), label: newTargetLabel.trim() }),
+    onSuccess: (created) => {
+      setNewTargetURL("");
+      setNewTargetLabel("");
+      setTarget(created.url);
+      void queryClient.invalidateQueries({ queryKey: ["lab-targets"] });
+      void queryClient.invalidateQueries({ queryKey: ["lab-status"] });
+    },
+  });
+  const removeTarget = useMutation({
+    mutationFn: (id: string) => deleteLabTarget(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["lab-targets"] });
+      void queryClient.invalidateQueries({ queryKey: ["lab-status"] });
+    },
+  });
 
   const selectedRun = useMemo(() => runs.data?.runs.find((run) => run.id === selected) ?? null, [runs.data, selected]);
 
   useEffect(() => {
-    const options = status.data?.allowed_targets ?? [];
+    const configured = labTargets.data?.targets;
+    const options = configured?.length
+      ? configured.filter((item) => item.enabled).map((item) => item.url)
+      : status.data?.allowed_targets ?? [];
     if (!options.length) return;
     if (target && options.includes(target)) return;
     setTarget(status.data?.controller_status?.target ?? options[0]);
-  }, [status.data, target]);
+  }, [status.data, labTargets.data, target]);
 
   useEffect(() => {
     if (llmLoaded || !status.data) return;
@@ -166,8 +189,12 @@ export function LabPage() {
   const controller = status.data?.controller_status;
   const labReady = status.data?.controller === true && controller?.strix_ready === true;
   const llm = status.data?.llm;
-  const targets = status.data?.allowed_targets ?? [];
+  const configuredTargets = labTargets.data?.targets ?? [];
+  const targetURLs = configuredTargets.length
+    ? configuredTargets.filter((item) => item.enabled).map((item) => item.url)
+    : status.data?.allowed_targets ?? [];
   const canManageLLM = can("settings:manage");
+  const canManageTargets = can("settings:manage");
   const defaultTurns = mode === "quick" ? 150 : mode === "standard" ? 300 : 500;
 
   return (
@@ -176,7 +203,7 @@ export function LabPage() {
         eyebrow="Lab"
         title="Adversarial Lab"
         description="Run Strix and Artex against operator-approved lab targets. Arbitrary URLs and commands are rejected by the controller allowlist."
-        actions={<><Button variant="outline" size="sm" onClick={() => { void status.refetch(); void runs.refetch(); }}><RefreshCw /> Refresh</Button>{status.data?.juice_shop_url ? <a href={status.data.juice_shop_url} target="_blank" rel="noreferrer"><Button variant="outline" size="sm"><ExternalLink /> Juice Shop</Button></a> : null}</>}
+        actions={<><Button variant="outline" size="sm" onClick={() => { void status.refetch(); void labTargets.refetch(); void runs.refetch(); }}><RefreshCw /> Refresh</Button>{status.data?.juice_shop_url ? <a href={status.data.juice_shop_url} target="_blank" rel="noreferrer"><Button variant="outline" size="sm"><ExternalLink /> Juice Shop</Button></a> : null}</>}
       />
 
       <Alert variant="warning" title="Lab-only profile">
@@ -188,18 +215,68 @@ export function LabPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Target</CardTitle>
-          <CardDescription>Configured with <code className="font-mono">MONARCH_LAB_ALLOWED_TARGETS</code>. The controller rejects anything else, including URL credentials, queries and fragments.</CardDescription>
+          <CardTitle>Targets</CardTitle>
+          <CardDescription>
+            Stored in PostgreSQL. <code className="font-mono">MONARCH_LAB_ALLOWED_TARGETS</code> seeds the first list; add or remove targets here without restarting. The controller rejects URL credentials, queries and fragments.
+          </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-3 md:grid-cols-2">
-          <Field label="Assessment target" hint={targets.length ? "Select an approved origin." : "No targets are configured; launches are disabled."}>
-            <Select value={target} onChange={(event) => setTarget(event.target.value)} disabled={!targets.length}>
-              {targets.length ? targets.map((value) => <option key={value} value={value}>{value}</option>) : <option value="">No approved targets</option>}
-            </Select>
-          </Field>
-          <div className="flex items-end pb-1 text-[11px] text-zinc-500">
-            {targets.length > 1 ? `${targets.length} approved targets.` : "Add more targets to MONARCH_LAB_ALLOWED_TARGETS to scan another lab fixture."}
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 md:grid-cols-2">
+            <Field label="Assessment target" hint={targetURLs.length ? "Select an approved origin." : "No targets are configured; launches are disabled."}>
+              <Select value={target} onChange={(event) => setTarget(event.target.value)} disabled={!targetURLs.length}>
+                {targetURLs.length ? targetURLs.map((value) => <option key={value} value={value}>{value}</option>) : <option value="">No approved targets</option>}
+              </Select>
+            </Field>
+            <div className="flex items-end pb-1 text-[11px] text-zinc-500">
+              {targetURLs.length === 1 ? "1 approved target." : `${targetURLs.length} approved targets.`}
+            </div>
           </div>
+
+          {configuredTargets.length ? (
+            <div className="space-y-1">
+              {configuredTargets.map((item) => {
+                const busy = removeTarget.isPending && removeTarget.variables === item.id;
+                return (
+                  <div key={item.id} className="flex items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-[11px] text-zinc-300">{item.url}</p>
+                      {item.label ? <p className="truncate text-[10px] text-zinc-600">{item.label}</p> : null}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {!item.enabled ? <Badge variant="warning">Disabled</Badge> : null}
+                      {canManageTargets ? (
+                        <Button variant="ghost" size="sm" className="text-red-300" disabled={busy} aria-label={`Remove ${item.url}`} title={`Remove ${item.url}`} onClick={() => removeTarget.mutate(item.id)}>
+                          {busy ? <Loader2 className="animate-spin" /> : <Trash2 />}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-[11px] text-zinc-500">No runtime targets yet. Add one below, or set <code className="font-mono">MONARCH_LAB_ALLOWED_TARGETS</code> and restart to seed the list.</p>
+          )}
+
+          {canManageTargets ? (
+            <div className="grid gap-3 border-t border-zinc-800/60 pt-4 md:grid-cols-[1fr_1fr_auto]">
+              <Field label="Target URL" hint="Absolute http(s) URL, for example http://dvwa:80.">
+                <Input value={newTargetURL} onChange={(event) => setNewTargetURL(event.target.value)} placeholder="http://dvwa:80" />
+              </Field>
+              <Field label="Label (optional)" hint="Shown in the target list.">
+                <Input value={newTargetLabel} onChange={(event) => setNewTargetLabel(event.target.value)} placeholder="DVWA lab" />
+              </Field>
+              <div className="flex items-end">
+                <Button size="sm" disabled={addTarget.isPending || !newTargetURL.trim()} onClick={() => addTarget.mutate()}>
+                  {addTarget.isPending ? <Loader2 className="animate-spin" /> : <Plus />} Add target
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {addTarget.isError ? <Alert variant="danger">{errorMessage(addTarget.error)}</Alert> : null}
+          {removeTarget.isError ? <Alert variant="danger">{errorMessage(removeTarget.error)}</Alert> : null}
+          {addTarget.isSuccess ? <Alert variant="success">Target added to the runtime allowlist.</Alert> : null}
         </CardContent>
       </Card>
 

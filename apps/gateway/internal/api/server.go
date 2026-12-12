@@ -162,6 +162,9 @@ func (s *Server) Router() http.Handler {
 			r.With(s.requirePermission("notifications:manage")).Get("/notifications/deliveries", s.listNotificationDeliveries)
 
 			r.With(s.requirePermission("runs:execute")).Get("/lab/status", s.labStatus)
+			r.With(s.requirePermission("runs:execute")).Get("/lab/targets", s.listLabTargets)
+			r.With(s.requirePermission("settings:manage")).Post("/lab/targets", s.createLabTarget)
+			r.With(s.requirePermission("settings:manage")).Delete("/lab/targets/{id}", s.deleteLabTarget)
 			r.With(s.requirePermission("runs:execute")).Get("/lab/strix/runs", s.labListStrix)
 			r.With(s.requirePermission("runs:execute")).Post("/lab/strix/runs", s.labStartStrix)
 			r.With(s.requirePermission("runs:execute")).Get("/lab/strix/runs/{id}", s.labGetStrix)
