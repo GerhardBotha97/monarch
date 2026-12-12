@@ -6,19 +6,7 @@ All notable changes to Monarch are documented here. The format follows
 
 ## [Unreleased]
 
-### Changed
-
-- Artex lab tasks use the normal plan-then-execute flow instead of a seed intent, so each worker gets
-  the full run budget and a long first command does not trip the seed-intent cap.
-- The Strix lab controller passes bounded LLM timeout settings and disables streaming by default;
-  the live console prints a heartbeat while a long LLM call is in flight.
-
-### Fixed
-
-- The Artex panel and runner now share the `artex-data` volume, so panel-created task workspaces are
-  visible to worker sandboxes and the sandbox `chdir` failure is resolved.
-- Strix scans fail or retry promptly on slow provider calls instead of stalling for the full stream
-  timeout.
+Nothing yet.
 
 ## [0.1.0] - 2026-12-12
 
@@ -47,6 +35,20 @@ All notable changes to Monarch are documented here. The format follows
 - Advanced, server-validated Strix CLI options and Artex task options in the Lab UI.
 - Lab sandbox cleanup on cancellation and periodic orphan reaping.
 
+### Changed
+
+- Artex lab tasks use the normal plan-then-execute flow instead of a seed intent, so each worker gets
+  the full run budget and a long first command does not trip the seed-intent cap.
+- The Strix lab controller passes bounded LLM timeout settings and disables streaming by default;
+  the live console prints a heartbeat while a long LLM call is in flight.
+
+### Fixed
+
+- The Artex panel and runner now share the `artex-data` volume, so panel-created task workspaces are
+  visible to worker sandboxes and the sandbox `chdir` failure is resolved.
+- Strix scans fail or retry promptly on slow provider calls instead of stalling for the full stream
+  timeout.
+
 ### Security
 
 - AES-256-GCM encryption for MFA seeds and runtime lab API keys.
@@ -59,8 +61,9 @@ All notable changes to Monarch are documented here. The format follows
 
 - Private preview; not production-ready.
 - The lab profile requires Docker socket access and must not be exposed to untrusted users.
-- Artex currently hits a sandbox workspace `chdir` error in this environment.
-- Strix scans can stall on long LLM calls/timeouts.
+- Artex 0.7.1 can pause a task if a single sandbox command outlives the current run budget; the lab
+  flow uses the planner and bounded-command guidance to reduce this.
+- Strix long-call stalls are bounded by the `STRIX_LLM_*` timeouts and the non-streaming default.
 - PostgreSQL RLS, distributed rate limiting, S3 artifact offload, image signing/SBOM and HA
   validation are not complete.
 - Kubernetes and OIDC assets require environment-specific validation.
