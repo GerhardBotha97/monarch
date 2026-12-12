@@ -205,3 +205,62 @@ func TestReportWorkspaceIsolation(t *testing.T) {
 		t.Fatalf("cross-workspace read = %v, want ErrNotFound", err)
 	}
 }
+
+func TestLoginRateWindowsAreShared(t *testing.T) {
+	dsn := os.Getenv("MONARCH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set MONARCH_TEST_DATABASE_URL to run the login-rate integration test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	store := New(pool)
+
+	workspaceID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO workspaces (id, slug, name) VALUES ($1::uuid, $2, $3)`,
+		workspaceID, "rate-"+workspaceID[:8], "Rate Test"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM login_rate_windows WHERE workspace_id = $1::uuid`, workspaceID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1::uuid`, workspaceID)
+	})
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		allowed, err := store.AllowLoginRate(ctx, workspaceID, "ip", "203.0.113.9", 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !allowed {
+			t.Fatalf("attempt %d should be allowed", attempt)
+		}
+	}
+	allowed, err := store.AllowLoginRate(ctx, workspaceID, "ip", "203.0.113.9", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allowed {
+		t.Fatal("third attempt should be rate limited")
+	}
+	allowed, err = store.AllowLoginRate(ctx, workspaceID, "ip", "198.51.100.4", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !allowed {
+		t.Fatal("a different key should not be limited")
+	}
+	if err := store.ResetLoginRate(ctx, workspaceID, "ip", "203.0.113.9"); err != nil {
+		t.Fatal(err)
+	}
+	allowed, err = store.AllowLoginRate(ctx, workspaceID, "ip", "203.0.113.9", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !allowed {
+		t.Fatal("reset should clear the window")
+	}
+}
