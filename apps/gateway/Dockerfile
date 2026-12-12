@@ -1,4 +1,4 @@
-FROM golang:1.26-alpine AS build
+FROM golang:1.27.5-alpine AS build
 
 WORKDIR /src
 COPY apps/gateway/go.mod apps/gateway/go.sum ./

@@ -11,6 +11,17 @@ All notable changes to Monarch are documented here. The format follows
 - Self-hosting guide in `DEPLOYMENT.md` covering Docker Compose, TLS, secrets, backups, upgrades and
   Kubernetes.
 
+### Changed
+
+- Refreshed GitHub Actions and `@types/node`. TypeScript remains on 5.x because
+  `openapi-typescript@7.13.0` requires a `^5.x` peer.
+
+### Security
+
+- Updated Go to 1.27.5, pgx to v5.13.0, chi to v5.5.0, x/net to v0.64.0 and x/crypto to v0.61.0 to
+  address GO-2026-5004, GO-2026-7052, GO-2026-7051, GO-2026-7049, GO-2026-7039, GO-2026-7038,
+  GO-2026-7037 and the related chi/pgx advisories.
+
 ## [0.1.0] - 2026-12-12
 
 ### Added
