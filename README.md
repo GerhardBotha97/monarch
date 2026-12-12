@@ -93,6 +93,9 @@ make test-e2e   # Playwright, stack must be running
 docker compose ps
 ```
 
+For a self-hosted deployment, including production configuration, TLS, backups, upgrades and
+Kubernetes, see [`DEPLOYMENT.md`](DEPLOYMENT.md).
+
 ---
 
 ## Local development
@@ -394,6 +397,7 @@ generation drift checks, web builds, container builds and the Compose E2E suite.
 ## Documentation and community
 
 - [Architecture](docs/architecture/platform.md) — implemented architecture and boundaries.
+- [Deployment](DEPLOYMENT.md) — self-hosting with Compose or Kubernetes.
 - [ADR: full platform](docs/adr/0002-full-platform.md) — design decisions.
 - [Operations runbook](docs/operations/runbook.md) — bootstrap, secret rotation, retention and recovery.
 - [API conventions](docs/api/README.md) and [OpenAPI contract](contracts/openapi.yaml).

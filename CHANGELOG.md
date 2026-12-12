@@ -6,7 +6,10 @@ All notable changes to Monarch are documented here. The format follows
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- Self-hosting guide in `DEPLOYMENT.md` covering Docker Compose, TLS, secrets, backups, upgrades and
+  Kubernetes.
 
 ## [0.1.0] - 2026-12-12
 

@@ -2,6 +2,7 @@
 .env
 .env.*
 !.env.example
+deployment/kubernetes/secret.yaml
 
 # Node
 node_modules/
