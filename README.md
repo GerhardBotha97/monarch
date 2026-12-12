@@ -87,6 +87,8 @@ docker compose ps
 
 ## Local development
 
+Web development expects Node **24.18.0** (pinned in `.nvmrc`; run `nvm use` before `npm ci`).
+
 ```bash
 cp .env.example .env
 make dev-db      # PostgreSQL on 127.0.0.1:5432
