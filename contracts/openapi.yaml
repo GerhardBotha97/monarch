@@ -1032,15 +1032,39 @@ paths:
     post:
       tags: [Reports]
       operationId: importReport
-      summary: Import a normalized JSON assessment report
+      summary: Import a normalized, optionally signed JSON assessment report
+      description: >-
+        The content object follows contracts/report-envelope.schema.json. When
+        MONARCH_REPORT_SIGNING_SECRET is configured, X-Monarch-Signature must be
+        HMAC-SHA256(secret, X-Monarch-Timestamp + "." + raw body). Signature is
+        mandatory for API-key imports when MONARCH_REPORT_SIGNATURE_REQUIRED is
+        true; browser-session imports are unaffected.
       parameters:
         - { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 128 } }
+        - { name: X-Monarch-Timestamp, in: header, schema: { type: string } }
+        - { name: X-Monarch-Signature, in: header, schema: { type: string, example: "sha256=…" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tool_id, content]
+              properties:
+                tool_id: { type: string }
+                engagement_id: { type: [string, "null"], format: uuid }
+                report_schema_version: { type: string }
+                tool_version: { type: string }
+                title: { type: string, maxLength: 200 }
+                content: { type: object, additionalProperties: true }
+                metadata: { type: object, additionalProperties: true }
       responses:
         "201":
           description: Imported report
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Artifact" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { description: Report exceeds configured size limit }
         "422": { $ref: "#/components/responses/Validation" }

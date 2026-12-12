@@ -39,10 +39,11 @@ func (s *Server) labStatus(w http.ResponseWriter, r *http.Request) {
 	if len(status.AllowedTargets) == 0 {
 		status.AllowedTargets = s.cfg.LabAllowedTargets
 	}
+	allowedTargets := status.AllowedTargets
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"enabled": true, "controller": true, "controller_status": status,
 		"juice_shop_url": s.cfg.JuiceShopURL, "artex_url": s.cfg.ArtexURL,
-		"allowed_targets": s.cfg.LabAllowedTargets,
+		"allowed_targets": allowedTargets,
 		"llm":             labLLMView(settings, envKey, status.LLMModel, status.LLMBase),
 	})
 }

@@ -42,7 +42,10 @@ single lease consumer (scale with care because of lease/retry behavior).
   from PostgreSQL on every request. Frontend guards are usability only.
 - API keys: `mnk_live_<key_id>_<secret>`, HMAC-SHA256 with `MONARCH_API_KEY_PEPPER`, scopes, expiry,
   revocation, rotation, CIDR allowlist and per-key rate limit. API-key requests are scope-guarded by
-  route and cannot use user-session-only routes.
+  route and cannot use user-session-only routes. User-owned keys reload the owner's current roles and
+  permissions on every request, and the effective scopes are intersected with them.
+- Login and API-key rate limits are fixed one-minute windows stored in PostgreSQL, so every gateway
+  replica shares the same budget.
 
 ## 3. Governance
 
@@ -74,7 +77,8 @@ and version registration write audit rows in the same transaction.
   `done`. Persisted logs remain authoritative.
 - Reports require an enabled tool and matching schema, are limited by env/settings, optionally use an
   idempotency key, are stored as JSONB with SHA-256, and create an `imported_assessment` run. Export
-  streams the original JSON with `Content-Disposition`.
+  streams the original JSON with `Content-Disposition`. Tool adapters can attach an optional
+  HMAC-SHA256 signature over `<timestamp>.<raw body>`; see `docs/integrations/report-envelope.md`.
 
 ## 6. Observability
 
@@ -97,14 +101,18 @@ and version registration write audit rows in the same transaction.
 `system_settings`.
 
 Primary keys are UUIDs except append-only log/event IDs (bigserial). Timestamps are UTC. Foreign keys
-restrict historical deletion. Workspace scoping is enforced in every query; RLS is a documented
-hardening item because the runtime role still owns the schema.
+restrict historical deletion. Workspace scoping is enforced in every query and by PostgreSQL
+row-level security: the gateway and worker assume the non-owner `monarch_runtime` role, and every
+connection acquires a workspace with `app.workspace_id`. The migration owner intentionally bypasses
+RLS and is not used by the runtime.
 
 ## 8. Deployment and security
 
 Compose: only Caddy publishes a port; DB binds loopback for development; gateway/worker/migrate run
-non-root with read-only roots and dropped capabilities; no Docker socket. Kubernetes: restricted
-pod security, non-root, read-only roots, seccomp, NetworkPolicies, PVC for PostgreSQL, Ingress TLS
+non-root with read-only roots and dropped capabilities; no Docker socket. The migrate job creates a
+login for `monarch_runtime` when `MONARCH_RUNTIME_PASSWORD` is set, and gateway/worker connect with
+`MONARCH_RUNTIME_DATABASE_URL`; the owner DSN remains migration-only. Kubernetes: restricted pod
+security, non-root, read-only roots, seccomp, NetworkPolicies, PVC for PostgreSQL, Ingress TLS
 placeholder, Prometheus.
 
 ## 9. Lab profile (optional, non-production)
@@ -113,7 +121,9 @@ The `lab` Compose profile adds OWASP Juice Shop, a Strix CLI image, a restricted
 separate pinned Artex stack. It exists for authorized local testing of the registry/reporting flows
 with real external tools.
 
-- Target is fixed to `http://juice-shop:3000`; no arbitrary target or command is accepted.
+- Target is selected from `MONARCH_LAB_ALLOWED_TARGETS` (absolute http/https URLs); the gateway and
+  controller both reject unlisted origins, credentials, queries and fragments. Juice Shop remains
+  the default approved target. No arbitrary command is accepted.
 - `lab-controller` owns a Docker socket and creates one Strix container per run with a 2 GB/2 CPU
   limit, fixed scan modes and a named run volume. It exposes only status/start/stop/logs/findings.
   Strix sandboxes are labelled with the run ID; cancel kills the CLI container and removes those
@@ -123,13 +133,15 @@ with real external tools.
 - Artex runs from pinned GHCR images in a separate Compose project, with its own PostgreSQL, panel,
   runner and per-task workers. Its runner is the only Artex service with a socket mount.
 - The lab controller bootstraps the Artex administrator from `ARTEX_ADMIN_PASSWORD`, logs in, creates
-  a bounded task for the fixed Juice Shop target and automatically adds a CIDR scope for the lab network.
+  a bounded task for the approved target and automatically adds CIDR/subdomain scopes for the lab
+  network and target host.
 - Strix and Artex LLM credentials can be saved at runtime from **Lab → LLM credentials**. The key is
   encrypted with `MONARCH_ENCRYPTION_KEY`, stored in PostgreSQL and never returned by the API; the
   gateway decrypts it only to hand it to the lab controller for a launch. Artex receives the route
   through a managed LLM profile before the task is created.
 - A Strix scan or Artex task is recorded as a `lab_assessment` run when it starts, linked to the
-  automatically managed **Monarch Lab — OWASP Juice Shop** engagement. A background reconciler syncs
+  automatically managed **Monarch Lab — OWASP Juice Shop** engagement (the historical name is kept
+  for continuity; its scope now covers the approved lab allowlist). A background reconciler syncs
   status and auto-imports findings into a report attached to that run and engagement (Strix
   `vulnerabilities.json`, Artex findings API). The run detail page links back to the live console;
   manual import remains available for older runs.
@@ -154,9 +166,9 @@ with real external tools.
 
 ## 10. Known gaps
 
-1. PostgreSQL RLS/separate runtime role.
-2. Distributed login/API-key rate limiting across gateway replicas.
-3. S3-compatible artifact storage for large reports.
-4. OIDC integration and Kubernetes manifests need environment-specific end-to-end validation.
-5. SIEM export, image signing/SBOM attestation, automated backup scheduling and HA failover.
-6. Worker scale-out requires lease/retry review and a dedicated queue partitioning strategy.
+1. S3-compatible artifact storage for large reports.
+2. OIDC integration and Kubernetes manifests need environment-specific end-to-end validation.
+3. SIEM export, image signing/SBOM attestation, automated backup scheduling and HA failover.
+4. Worker scale-out requires lease/retry review and a dedicated queue partitioning strategy.
+5. Report signing uses one shared workspace secret; per-tool keys and rotation are not implemented.
+6. The UI is still single-workspace even though the schema and RLS policies are tenant-aware.

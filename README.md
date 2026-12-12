@@ -16,7 +16,8 @@ metrics, tracing, Docker Compose and Kubernetes deployment assets.
 
 The core control plane is a **management plane**: it does not expose an API that dispatches offensive
 agents at external targets. Simulations run only against bundled synthetic fixtures. The optional lab
-profile runs Strix and Artex only against the fixed local OWASP Juice Shop fixture.
+profile runs Strix and Artex only against operator-approved targets (OWASP Juice Shop by default)
+through a controller allowlist; arbitrary targets and commands are rejected.
 
 ---
 
@@ -30,13 +31,17 @@ profile runs Strix and Artex only against the fixed local OWASP Juice Shop fixtu
 | RBAC (5 roles, granular permissions, backend enforcement) | ✅ |
 | User administration and password resets | ✅ |
 | Service accounts and scoped API keys | ✅ |
+| API key authorization follows the owner's current roles on every request | ✅ |
 | API key rotation, revocation, expiry, CIDR and rate limits | ✅ |
+| Distributed login/api-key rate limiting in PostgreSQL | ✅ |
+| PostgreSQL row-level security with a non-owner runtime role | ✅ |
 | Declarative registry: Strix, Artex, Decepticon manifests | ✅ |
 | Tool enable/disable/archive and version history | ✅ |
 | Allowlists (client IP, user, tool), engagements, versioned policy records | ✅ |
 | Offline simulation queue, worker leases, heartbeat, cancellation, retries | ✅ |
 | Persisted run logs, state timeline, SSE live logs | ✅ |
 | Report import, validation, idempotency, export and retention | ✅ |
+| Signed report envelope, JSON Schema and reference adapter | ✅ |
 | Audit log with cursor pagination | ✅ |
 | Dashboard metrics, runs/report activity, success rate | ✅ |
 | Prometheus metrics endpoint and provisioning | ✅ |
@@ -45,7 +50,7 @@ profile runs Strix and Artex only against the fixed local OWASP Juice Shop fixtu
 | OIDC authorization-code login with account linking | ✅ (requires provider config) |
 | Docker Compose deployment | ✅ |
 | Kubernetes manifests and network policies | ✅ (manifests provided, not cluster-tested here) |
-| Lab-only Strix + Artex + Juice Shop profile | ✅ (Docker socket required; isolated network) |
+| Lab-only Strix + Artex + Juice Shop profile | ✅ (Docker socket required; isolated network; approved targets only) |
 | Runtime lab LLM credentials, encrypted in PostgreSQL | ✅ |
 | Live Strix console and findings dashboard | ✅ |
 | Lab assessment promotion to Runs/Reports/Engagements | ✅ |
@@ -126,12 +131,17 @@ docker compose down -v   # destroys the local database volume
 
 ---
 
-## Lab profile: Strix, Artex and Juice Shop
+## Lab profile: Strix, Artex and approved targets
 
 A dedicated, lab-only profile runs Strix in a container, the official Artex stack in a separate
-Compose project, and OWASP Juice Shop as the fixed target. It is **not** started by `make up` and must
+Compose project, and OWASP Juice Shop as the default target. It is **not** started by `make up` and must
 never be exposed to untrusted users: Strix and the Artex runner need host Docker socket access so they
 can create their own sandbox containers.
+
+Targets come from `MONARCH_LAB_ALLOWED_TARGETS` (comma-separated absolute http/https URLs). Add a
+container or an authorized host to that list and restart the gateway and lab controller to scan it.
+The controller and gateway both reject targets outside the list, as well as URLs with credentials,
+queries or fragments.
 
 ```bash
 make lab-up
@@ -161,8 +171,9 @@ Services/links:
 | Artex console | http://localhost:8787 |
 | Strix | launched from **Lab → Start Strix** |
 
-The Lab page starts only a predefined Strix scan or Artex task against `http://juice-shop:3000`;
-there is no free-form target input. The **Run output** console streams Strix's filtered agent
+The Lab page starts only a predefined Strix scan or Artex task against an entry in
+`MONARCH_LAB_ALLOWED_TARGETS`; there is no free-form target input. The **Run output** console streams
+Strix's filtered agent
 progress — turns, tools, LLM calls, coverage and findings — from its internal `strix.log`. Strix and
 Artex findings are auto-imported as Monarch reports when the scan or task finishes; manual import
 remains available. Enable the relevant reporting integration in the Tool Registry first. Artex uses
@@ -186,8 +197,8 @@ manually from the Lab page. Auto-import requires the relevant reporting integrat
 
 The Lab launch cards also expose a validated subset of the tools’ advanced options. Strix supports
 scan mode, max turns, max budget, fail-on severity, custom instruction and skills; Artex supports
-timeout, turbo, coverage, task mode and planner options. Arbitrary targets and commands are never
-accepted.
+timeout, turbo, coverage, task mode and planner options. The target selector is limited to the
+operator allowlist; arbitrary targets and commands are never accepted.
 
 Strix uses bounded, non-streaming LLM calls by default so a slow provider response fails or retries
 instead of stalling the scan. Tune `STRIX_LLM_TIMEOUT`, `STRIX_LLM_STREAM_FIRST_EVENT_TIMEOUT`,
@@ -220,7 +231,9 @@ keep their own licenses:
 - [Strix](https://github.com/usestrix/strix) — Apache-2.0.
 - [Artex](https://github.com/BaaRai/ARTEX) — AGPL-3.0.
 - [OWASP Juice Shop](https://github.com/juice-shop/juice-shop) — MIT.
-- Decepticon is registered as an external tool with an unverified upstream license.
+- Decepticon is registered as an external report-import tool (Apache-2.0). Its upstream report
+  compatibility is not independently validated; use the adapter contract in
+  [`docs/integrations/report-envelope.md`](docs/integrations/report-envelope.md).
 
 Review each upstream project's license before redistribution or commercial use.
 
@@ -245,10 +258,15 @@ worker (Go) ── claims jobs from PostgreSQL (FOR UPDATE SKIP LOCKED),
 ```
 
 - **Gateway and worker share one Go module/image** with separate entrypoints (`cmd/gateway`,
-  `cmd/worker`, `cmd/migrate`).
+  `cmd/worker`, `cmd/migrate`). Both assume the non-owner `monarch_runtime` role; PostgreSQL RLS
+  filters every tenant table by `app.workspace_id`.
 - **PostgreSQL is the queue**: worker leases, heartbeats, cancellation, retries and reconciliation.
 - **SSE** carries live run logs; PostgreSQL remains authoritative for replay.
 - **Reports are inert JSONB**: size-limited, schema-checked, idempotent and rendered as text.
+- **Tool adapters use one contract**: the normalized envelope in
+  [`contracts/report-envelope.schema.json`](contracts/report-envelope.schema.json) plus an optional
+  HMAC signature. See [`docs/integrations/report-envelope.md`](docs/integrations/report-envelope.md)
+  and the reference adapter in `integrations/adapters/`.
 
 Repository layout:
 
@@ -275,7 +293,7 @@ enable a tool, and no command or invocation metadata is representable.
 | --- | --- | --- |
 | Strix | report-import | disabled, unverified |
 | Artex | report-import | disabled, unverified |
-| Decepticon | report-import | disabled, unverified |
+| Decepticon | report-import | disabled, Apache-2.0 |
 
 Startup insertion is idempotent and never overwrites administrative state. Enable a reporting
 integration from the registry page before importing reports for that tool. Security-relevant
@@ -289,13 +307,14 @@ lifecycle changes and version registrations are audited in the same transaction.
   `synthetic-assessment`. No free-form target address, command or external network path is accepted.
 - **Worker** claims jobs from PostgreSQL, renews a 60-second lease, emits logs/events, produces a
   synthetic artifact and handles cancellation between steps.
-- **Reports** require an enabled tool, a validated report envelope matching the tool's declared schema version, optional approved engagement, size limits, optional `Idempotency-Key`, and are stored with SHA-256 over the submitted bytes. Export returns those original bytes.
+- **Reports** require an enabled tool, a validated report envelope matching the tool's declared schema version, optional approved engagement, size limits, optional `Idempotency-Key`, and are stored with SHA-256 over the submitted bytes. Export returns those original bytes. API-key imports can be HMAC-signed; see [`docs/integrations/report-envelope.md`](docs/integrations/report-envelope.md).
 - **Allowlists** restrict client IPs, users and report-import tools when enabled. **Engagements** record
   authorization evidence and validity. **Policies** are versioned governance records; every edit
   creates a new immutable version, but policy documents are not evaluated by the gateway.
 - **API keys** use `mnk_live_<key_id>_<secret>`, are shown once, HMAC-hashed with a server pepper, and
   support scopes, expiry, rotation, revocation, CIDR restrictions and per-key rate limits. They are
-  limited to read/import scopes and cannot invoke simulations.
+  limited to read/import scopes and cannot invoke simulations. User-owned keys are capped by the
+  owner's current role permissions on every request, so a downgrade takes effect immediately.
 - **Notifications** support signed webhooks, Slack webhooks and SMTP email with delivery history.
 
 ---
@@ -309,7 +328,8 @@ lifecycle changes and version registrations are audited in the same transaction.
   requests skip origin checks but require bearer credentials and scopes.
 - MFA: TOTP secrets encrypted with AES-256-GCM using `MONARCH_ENCRYPTION_KEY`; recovery codes stored
   as SHA-256 hashes; optional administrator enrollment enforcement at login.
-- Authorization: backend RBAC on every route; API keys receive only their scopes; deny by default.
+- Authorization: backend RBAC on every route; API keys receive their scopes intersected with the
+  owner's current permissions; deny by default.
 - Audit: append-only application trail for authentication, users, keys, policies, tools, runs,
   reports, allowlists, settings and notifications.
 - Manifests and imported reports are untrusted data, never executable instructions or HTML.
@@ -324,14 +344,15 @@ lifecycle changes and version registrations are audited in the same transaction.
 
 Monarch is a **public preview**, not production-ready.
 
-- The lab profile is lab-only. It mounts the Docker socket, runs intentionally vulnerable Juice Shop
-  and must never be exposed to untrusted users.
+- The lab profile is lab-only. It mounts the Docker socket, runs intentionally vulnerable fixtures
+  and must never be exposed to untrusted users. Only add targets you are authorized to test.
 - Artex 0.7.1 can pause a task if a single sandbox command outlives the current run budget. The lab
   launch flow uses the planner (avoiding the smaller seed-intent cap) and asks the agent to keep
   commands bounded. Strix long-call stalls are bounded by the `STRIX_LLM_*` timeouts and the
   non-streaming default.
-- PostgreSQL row-level security is not implemented; workspace isolation is application-enforced.
-- Login rate limiting is per gateway instance, not distributed.
+- RLS is enforced for the non-owner runtime role. The migration/owner connection intentionally
+  bypasses policies; the gateway and worker must use `MONARCH_RUNTIME_DATABASE_URL` or assume the
+  `monarch_runtime` role. The UI still operates a single workspace.
 - Reports and artifacts remain in PostgreSQL; S3/object-storage offload is not implemented.
 - Kubernetes and OIDC assets require environment-specific validation.
 - Image signing, SBOM attestations, HA validation and a production incident-response process are not
@@ -344,7 +365,9 @@ See [`docs/architecture/platform.md`](docs/architecture/platform.md) for the det
 ## API and contracts
 
 Base path: `/api/v1`. Errors use RFC 9457 `application/problem+json` with `request_id`. Timestamps
-are UTC. Cursor pagination is used for audit, runs and reports. SSE endpoint:
+are UTC. Cursor pagination is used for audit, runs and reports. Report adapters use the normalized
+envelope in [`docs/integrations/report-envelope.md`](docs/integrations/report-envelope.md). SSE
+endpoint:
 
 ```text
 GET /api/v1/runs/{id}/events
@@ -409,6 +432,7 @@ generation drift checks, web builds, container builds and the Compose E2E suite.
 
 - [Architecture](docs/architecture/platform.md) — implemented architecture and boundaries.
 - [Security model](docs/security-model.md) — enforced controls, recorded records and remaining boundaries.
+- [Report envelope](docs/integrations/report-envelope.md) — signed adapter contract for new tools.
 - [Deployment](DEPLOYMENT.md) — self-hosting with Compose or Kubernetes.
 - [ADR: full platform](docs/adr/0002-full-platform.md) — design decisions.
 - [Operations runbook](docs/operations/runbook.md) — bootstrap, secret rotation, retention and recovery.
@@ -420,7 +444,7 @@ generation drift checks, web builds, container builds and the Compose E2E suite.
 - [License](LICENSE).
 
 **Monarch v0.1.1 — Control Plane.** Core management and governance plane; the optional lab profile
-runs only against the fixed local Juice Shop fixture.
+runs only against operator-approved local fixtures.
 
 ---
 

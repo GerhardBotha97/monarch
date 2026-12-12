@@ -9,13 +9,13 @@ metadata:
     tracking and report import. Upstream version, documentation and report
     compatibility are pending independent validation.
   vendor: Decepticon
-  license: unverified
+  license: Apache-2.0
 
 spec:
   integrationType: report-import
   documentation:
-    homepage: ""
-    userGuide: ""
+    homepage: https://decepticon.red
+    userGuide: https://docs.decepticon.red
   capabilities:
     - report-import
     - version-tracking

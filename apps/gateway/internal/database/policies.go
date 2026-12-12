@@ -521,7 +521,8 @@ func (s *Store) EngagementByID(ctx context.Context, workspaceID, id string) (mod
 	return item, err
 }
 
-// LabEngagementName is the managed authorization record for the fixed lab target.
+// LabEngagementName is the managed authorization record for the lab target
+// allowlist. The name is retained for continuity with existing deployments.
 const LabEngagementName = "Monarch Lab — OWASP Juice Shop"
 
 // EnsureLabEngagement returns the approved engagement used by lab assessments,
@@ -533,8 +534,8 @@ func (s *Store) EnsureLabEngagement(ctx context.Context, workspaceID string, act
 		INSERT INTO engagements (id, workspace_id, name, client_name, owner_id, status, authorization_evidence,
 			scope, valid_from, valid_until, review_notes, created_by)
 		VALUES ($1::uuid, $2::uuid, $3, 'Monarch Lab', $4::uuid, 'approved',
-			'Local lab profile with a fixed OWASP Juice Shop target',
-			'http://juice-shop:3000 (fixed local lab target)', CURRENT_DATE, NULL,
+			'Operator-approved targets from MONARCH_LAB_ALLOWED_TARGETS in the local lab profile',
+			'Operator-configured lab target allowlist (OWASP Juice Shop is the default)', CURRENT_DATE, NULL,
 			'Managed automatically by the Monarch lab profile.', $4::uuid)
 		ON CONFLICT (workspace_id, name) DO UPDATE SET
 			status = 'approved',

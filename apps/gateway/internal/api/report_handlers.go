@@ -1,21 +1,38 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/monarch-security/monarch/apps/gateway/internal/database"
 	"github.com/monarch-security/monarch/apps/gateway/internal/httpx"
+	"github.com/monarch-security/monarch/apps/gateway/internal/model"
 )
 
 func (s *Server) importReport(w http.ResponseWriter, r *http.Request) {
 	maxBytes := int64(s.cfg.MaxReportSizeMB) * 1024 * 1024
 	maxBytes += 1024 * 1024
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
+	if err != nil {
+		httpx.WriteError(w, r, fmt.Errorf("%w: report exceeds the maximum size", model.ErrInvalid))
+		return
+	}
+	signature := strings.TrimSpace(r.Header.Get(reportSignatureHeader))
+	if signature != "" || signatureRequired(principalTypeFrom(r.Context()), s.cfg.ReportSignatureRequired) {
+		if err := VerifyReportSignature(s.cfg.ReportSigningSecret, r.Header.Get(reportTimestampHeader), signature, body, time.Now().UTC()); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
 	var request struct {
 		ToolID       string          `json:"tool_id"`
 		EngagementID *string         `json:"engagement_id"`

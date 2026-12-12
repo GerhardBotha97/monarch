@@ -901,7 +901,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import a normalized JSON assessment report */
+        /**
+         * Import a normalized, optionally signed JSON assessment report
+         * @description The content object follows contracts/report-envelope.schema.json. When MONARCH_REPORT_SIGNING_SECRET is configured, X-Monarch-Signature must be HMAC-SHA256(secret, X-Monarch-Timestamp + "." + raw body). Signature is mandatory for API-key imports when MONARCH_REPORT_SIGNATURE_REQUIRED is true; browser-session imports are unaffected.
+         */
         post: operations["importReport"];
         delete?: never;
         options?: never;
@@ -1066,7 +1069,7 @@ export interface paths {
         /** List Strix lab runs */
         get: operations["listLabStrixRuns"];
         put?: never;
-        /** Start a predefined Strix scan against the fixed Juice Shop target */
+        /** Start a Strix scan against an approved lab target */
         post: operations["startLabStrixRun"];
         delete?: never;
         options?: never;
@@ -1196,7 +1199,7 @@ export interface paths {
         /** List Artex lab tasks */
         get: operations["listLabArtexRuns"];
         put?: never;
-        /** Queue an Artex task against the fixed Juice Shop target */
+        /** Queue an Artex task against an approved lab target */
         post: operations["startLabArtexRun"];
         delete?: never;
         options?: never;
@@ -1811,6 +1814,7 @@ export interface components {
             controller?: boolean;
             juice_shop_url?: string;
             artex_url?: string;
+            allowed_targets?: string[];
             error?: string;
             llm?: components["schemas"]["LabLLMConfig"];
             controller_status?: {
@@ -3302,11 +3306,30 @@ export interface operations {
             query?: never;
             header?: {
                 "Idempotency-Key"?: string;
+                "X-Monarch-Timestamp"?: string;
+                "X-Monarch-Signature"?: string;
             };
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    tool_id: string;
+                    /** Format: uuid */
+                    engagement_id?: string | null;
+                    report_schema_version?: string;
+                    tool_version?: string;
+                    title?: string;
+                    content: {
+                        [key: string]: unknown;
+                    };
+                    metadata?: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
         responses: {
             /** @description Imported report */
             201: {
@@ -3317,6 +3340,7 @@ export interface operations {
                     "application/json": components["schemas"]["Artifact"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
             409: components["responses"]["Conflict"];
             /** @description Report exceeds configured size limit */
             413: {
@@ -3603,6 +3627,8 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
+                    /** @description Must match MONARCH_LAB_ALLOWED_TARGETS; empty selects the default. */
+                    target?: string;
                     /** @enum {string} */
                     mode?: "quick" | "standard" | "deep";
                     max_turns?: number;
@@ -3790,6 +3816,8 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
+                    /** @description Must match MONARCH_LAB_ALLOWED_TARGETS; empty selects the default. */
+                    target?: string;
                     timeout_seconds?: number;
                     turbo?: boolean;
                     coverage_enabled?: boolean;

@@ -42,3 +42,10 @@ simulations cannot reach external targets, and the audit trail covers governance
 Accepted debt: RLS is not yet enabled; rate limiting is per-instance; OIDC/Kubernetes need
 environment validation; artifacts remain in PostgreSQL; CI does not yet sign images or produce SBOM
 attestations.
+
+## Update (2026-12-12)
+
+PostgreSQL RLS with a non-owner runtime role and PostgreSQL-backed login throttling are now
+implemented; the accepted debt above is retained as historical context. Report signing, the
+normalized adapter contract and lab target allowlisting were added later. See
+[`../architecture/platform.md`](../architecture/platform.md) for the current state.

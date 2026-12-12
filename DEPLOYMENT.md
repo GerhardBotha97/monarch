@@ -57,6 +57,8 @@ Generate each value independently. Do not reuse the development defaults.
 openssl rand -base64 32   # MONARCH_ENCRYPTION_KEY (must be base64-encoded 32 bytes)
 openssl rand -hex 32      # MONARCH_API_KEY_PEPPER
 openssl rand -hex 24      # POSTGRES_PASSWORD
+openssl rand -hex 24      # MONARCH_RUNTIME_PASSWORD
+openssl rand -hex 32      # MONARCH_REPORT_SIGNING_SECRET (optional)
 ```
 
 Use a password manager for `MONARCH_BOOTSTRAP_ADMIN_PASSWORD` and any OIDC or SMTP credentials.
@@ -75,6 +77,10 @@ MONARCH_LAB_ENABLED=false
 POSTGRES_USER=monarch
 POSTGRES_PASSWORD=<generated>
 POSTGRES_DB=monarch
+MONARCH_RUNTIME_PASSWORD=<generated>
+
+MONARCH_REPORT_SIGNING_SECRET=<generated>   # optional; enables signed report imports
+MONARCH_REPORT_SIGNATURE_REQUIRED=true      # optional; API-key imports must be signed
 
 MONARCH_BOOTSTRAP_ADMIN_EMAIL=admin@example.com
 MONARCH_BOOTSTRAP_ADMIN_PASSWORD=<generated>
@@ -91,7 +97,14 @@ Notes:
   an encryption key; the gateway refuses to start otherwise. Bootstrap also rejects the development
   administrator password.
 - `MONARCH_LAB_ENABLED=false` keeps the lab API surface disabled. The lab profile is not started by
-  `make up` in any case, but disable it explicitly on production hosts.
+  `make up` in any case, but disable it explicitly on production hosts. If the lab profile is
+  enabled, restrict `MONARCH_LAB_ALLOWED_TARGETS` to hosts you are authorized to test.
+- `MONARCH_RUNTIME_PASSWORD` is applied by the `migrate` service to the non-owner
+  `monarch_runtime` role. Compose starts the gateway and worker with
+  `MONARCH_RUNTIME_DATABASE_URL`, so the owner database credential is not used by the application.
+  Change the password through the same path and restart the gateway/worker.
+- Report signatures are optional until `MONARCH_REPORT_SIGNATURE_REQUIRED=true`. Browser-session
+  imports from the console remain usable without a signature; API-key adapters must sign.
 - Optional: configure `MONARCH_OIDC_*`, `MONARCH_SMTP_*` and `MONARCH_OTLP_ENDPOINT` now, or add them
   later and restart the gateway.
 - If the host is shared, change the development lab secrets too, or leave the lab profile stopped.
@@ -244,9 +257,15 @@ Restore is destructive. Stop the application services first, then restore:
 ```bash
 docker compose stop gateway worker proxy
 ./scripts/restore.sh backups/monarch-<timestamp>.dump --yes
+# The script recreates the RLS runtime role before restoring and runs migrations
+# afterwards so grants, policies and the runtime password are current.
 docker compose start gateway worker proxy
 curl -fsS http://127.0.0.1:8088/readyz
 ```
+
+A PostgreSQL dump does not include cluster roles. Restoring into a fresh cluster therefore requires
+the `monarch_runtime` role to exist before `pg_restore`; `scripts/restore.sh` handles this and
+re-applies migrations plus `MONARCH_RUNTIME_PASSWORD` afterwards.
 
 Back up `.env` and `MONARCH_ENCRYPTION_KEY` separately. The encryption key protects MFA seeds and
 runtime lab credentials; losing it makes those values unrecoverable even if the database is intact.
@@ -399,8 +418,8 @@ For deeper procedures, see [`docs/operations/runbook.md`](docs/operations/runboo
 
 Monarch is a public preview. Do not treat the default stack as a hardened production appliance.
 
-- PostgreSQL row-level security is not implemented; workspace isolation is application-enforced.
-- Login rate limiting is per gateway instance, not distributed.
+- RLS is enforced only when the gateway/worker use the runtime role. An owner DSN bypasses policies;
+  keep the owner credentials on the migrate job and use `MONARCH_RUNTIME_DATABASE_URL` at runtime.
 - Reports and artifacts remain in PostgreSQL; S3/object-storage offload is not implemented.
 - Kubernetes and OIDC assets require environment-specific validation.
 - Image signing, SBOM attestations, HA validation and a production incident-response process are not

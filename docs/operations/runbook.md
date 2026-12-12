@@ -155,7 +155,7 @@ Artex runner so those tools can create their own sandboxes. Do not expose it to 
 make lab-up
 # Juice Shop:  http://localhost:3001
 # Artex:       http://localhost:8787  (ARTEX / ARTEX_ADMIN_PASSWORD)
-# Strix:       Monarch Lab page (fixed target)
+# Strix:       Monarch Lab page (approved target)
 ```
 
 Open **Lab → LLM credentials** in Monarch and save the OpenCode key there. It is encrypted with the
@@ -163,9 +163,12 @@ Monarch encryption key, stored in PostgreSQL and never returned; new Strix and A
 immediately. `OPENCODE_API_KEY` / `LLM_API_KEY` in `.env` remain a fallback when no runtime key is
 saved. The lab controller initializes the Artex administrator from `ARTEX_ADMIN_PASSWORD`, pushes the
 runtime LLM route into Artex before each task, and automatically creates a task scope for the lab
-network. OpenCode Go’s required `x-opencode-session` header is added automatically for both tools. Use
-`http://juice-shop:3000` as the target. The Monarch Lab page starts Strix and Artex only against that
-fixed target; the Strix console streams filtered agent progress (turns, tools, LLM calls and findings)
+network. OpenCode Go’s required `x-opencode-session` header is added automatically for both tools.
+Targets come from the comma-separated `MONARCH_LAB_ALLOWED_TARGETS` allowlist (Juice Shop by default);
+the gateway and controller reject unlisted origins, embedded credentials, queries and fragments. Use
+`http://juice-shop:3000` as the default target or add another authorized fixture/host and restart the
+gateway and lab controller. The Monarch Lab page starts Strix and Artex only against allowlisted
+targets; the Strix console streams filtered agent progress (turns, tools, LLM calls and findings)
 and findings are auto-imported as a report when the scan finishes. Each Strix scan and Artex task is
 recorded under **Runs** as a `lab_assessment` and linked to the managed
 **Monarch Lab — OWASP Juice Shop** engagement. Advanced launch options expose validated Strix CLI
