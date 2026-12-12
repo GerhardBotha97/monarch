@@ -71,7 +71,7 @@ Requirements: Docker with Compose v2, at least 4 GB of available memory, and fre
 ```bash
 make init          # creates .env from .env.example
 # edit .env: replace MONARCH_BOOTSTRAP_ADMIN_PASSWORD, POSTGRES_PASSWORD,
-# MONARCH_API_KEY_PEPPER and MONARCH_ENCRYPTION_KEY
+# MONARCH_RUNTIME_PASSWORD, MONARCH_API_KEY_PEPPER and MONARCH_ENCRYPTION_KEY
 make up
 open http://localhost:8088
 ```

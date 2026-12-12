@@ -50,7 +50,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	dsn, runtimeRole := cfg.DatabaseURL, cfg.RuntimeRole
+	dsn, runtimeRole := cfg.DatabaseURL, database.RuntimeRole
 	if cfg.RuntimeDatabaseURL != "" {
 		// A dedicated runtime login is already non-owner; no SET ROLE needed.
 		dsn, runtimeRole = cfg.RuntimeDatabaseURL, ""

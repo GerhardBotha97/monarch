@@ -37,7 +37,7 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	dsn, runtimeRole := cfg.DatabaseURL, cfg.RuntimeRole
+	dsn, runtimeRole := cfg.DatabaseURL, database.RuntimeRole
 	if cfg.RuntimeDatabaseURL != "" {
 		dsn, runtimeRole = cfg.RuntimeDatabaseURL, ""
 	}

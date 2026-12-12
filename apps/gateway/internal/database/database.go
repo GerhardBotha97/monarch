@@ -14,6 +14,9 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
+// RuntimeRole is the non-owner role created by the RLS migration.
+const RuntimeRole = "monarch_runtime"
+
 type workspaceContextKey struct{}
 
 // WithWorkspace marks the PostgreSQL session with the tenant used by row-level

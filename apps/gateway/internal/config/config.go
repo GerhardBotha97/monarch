@@ -27,7 +27,6 @@ type Config struct {
 	PublicOrigin            string
 	DatabaseURL             string
 	RuntimeDatabaseURL      string
-	RuntimeRole             string
 	LogLevel                slog.Level
 	SessionIdle             time.Duration
 	SessionMax              time.Duration
@@ -80,7 +79,6 @@ func Load() (Config, error) {
 		PublicOrigin:            strings.TrimRight(getenv("MONARCH_PUBLIC_ORIGIN", DefaultPublicOrigin), "/"),
 		DatabaseURL:             os.Getenv("MONARCH_DATABASE_URL"),
 		RuntimeDatabaseURL:      strings.TrimSpace(os.Getenv("MONARCH_RUNTIME_DATABASE_URL")),
-		RuntimeRole:             getenv("MONARCH_RUNTIME_ROLE", "monarch_runtime"),
 		BootstrapAdminEmail:     strings.TrimSpace(getenv("MONARCH_BOOTSTRAP_ADMIN_EMAIL", "admin@monarch.local")),
 		BootstrapAdminPass:      os.Getenv("MONARCH_BOOTSTRAP_ADMIN_PASSWORD"),
 		ManifestsDir:            getenv("MONARCH_MANIFESTS_DIR", "../../integrations/manifests"),
