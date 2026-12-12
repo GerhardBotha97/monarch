@@ -215,6 +215,10 @@ state, React Router, Recharts and Tailwind. It renders imported content as text,
 
 ## 10. Known risks and next steps
 
+> Historical MVP list. RLS, MFA, scoped API keys, policies/allowlists, runs/reports, observability
+> and distributed rate limiting are implemented in the current platform; see
+> [`platform.md`](platform.md) and [`../security-model.md`](../security-model.md).
+
 1. **Enable RLS properly**: separate owner/migration role from runtime role, add policies, set
    workspace per transaction, test cross-workspace denial.
 2. **MFA and recovery codes** for privileged accounts; enforce for administrators.

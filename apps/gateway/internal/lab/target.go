@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"sort"
 	"strings"
 )
 
@@ -55,9 +54,6 @@ func NewTargetPolicy(values []string) (TargetPolicy, error) {
 	if len(policy.allowed) == 0 {
 		return TargetPolicy{}, errors.New("at least one lab target is required")
 	}
-	sort.Slice(policy.allowed, func(i, j int) bool {
-		return policy.allowed[i].String() < policy.allowed[j].String()
-	})
 	return policy, nil
 }
 

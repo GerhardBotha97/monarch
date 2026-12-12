@@ -28,7 +28,8 @@ func (s *Server) importReport(w http.ResponseWriter, r *http.Request) {
 	signature := strings.TrimSpace(r.Header.Get(reportSignatureHeader))
 	if signature != "" || signatureRequired(principalTypeFrom(r.Context()), s.cfg.ReportSignatureRequired) {
 		if err := VerifyReportSignature(s.cfg.ReportSigningSecret, r.Header.Get(reportTimestampHeader), signature, body, time.Now().UTC()); err != nil {
-			httpx.WriteError(w, r, err)
+			s.logger.Warn("report signature rejected", "error", err, "request_id", httpx.RequestIDFrom(r.Context()))
+			httpx.WriteProblem(w, r, http.StatusUnauthorized, "urn:monarch:errors:report-signature", "Report signature rejected", "The report signature is missing or invalid.")
 			return
 		}
 	}

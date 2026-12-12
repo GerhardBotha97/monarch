@@ -127,11 +127,10 @@ export function LabPage() {
   const selectedRun = useMemo(() => runs.data?.runs.find((run) => run.id === selected) ?? null, [runs.data, selected]);
 
   useEffect(() => {
-    if (target) return;
     const options = status.data?.allowed_targets ?? [];
-    if (options.length) {
-      setTarget(status.data?.controller_status?.target ?? options[0]);
-    }
+    if (!options.length) return;
+    if (target && options.includes(target)) return;
+    setTarget(status.data?.controller_status?.target ?? options[0]);
   }, [status.data, target]);
 
   useEffect(() => {
