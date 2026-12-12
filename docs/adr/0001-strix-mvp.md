@@ -6,7 +6,7 @@
 
 ## Context
 
-The full technical design (`plan.md`) describes a modular control plane for multiple LLM security
+The original technical design describes a modular control plane for multiple LLM security
 tools. Starting with all tools, analytics, runs and policy features at once would delay validation of
 the core security boundaries. The first increment must prove the registry, identity, authorization
 and audit loop without creating an offensive execution surface.

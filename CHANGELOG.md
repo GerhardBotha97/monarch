@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to Monarch are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- Nothing yet.
+
+## [0.1.0] - 2026-12-12
+
+### Added
+
+- Go gateway, React/TypeScript console, PostgreSQL persistence and Docker Compose stack.
+- Local authentication with Argon2id, server-side sessions, idle/absolute expiry and revocation.
+- TOTP MFA, recovery codes and administrator MFA-enforcement policy.
+- RBAC with five seeded roles, granular permissions and backend enforcement.
+- User administration, service accounts and scoped API keys with rotation, revocation, expiry,
+  CIDR and rate limits.
+- Declarative tool registry for Strix, Artex and Decepticon with lifecycle and version history.
+- Allowlists, engagements, versioned policies and audit logging.
+- Offline simulation queue with worker leases, heartbeats, retries and cancellation.
+- Persisted run logs, run timelines and SSE live output.
+- Report import with schema validation, idempotency, checksums, export and retention.
+- Prometheus metrics, OpenTelemetry tracing and webhook/Slack/SMTP notifications.
+- OIDC authorization-code login with account linking.
+- Kubernetes manifests, network policies and Caddy/ingress assets.
+- Optional lab profile with OWASP Juice Shop, Strix and Artex.
+- Runtime lab LLM credentials encrypted with the Monarch encryption key.
+- Filtered live Strix console and a findings dashboard.
+- Strix and Artex lab assessments promoted to `lab_assessment` runs, linked to the managed
+  **Monarch Lab — OWASP Juice Shop** engagement.
+- Automatic report import for completed lab assessments.
+- Advanced, server-validated Strix CLI options and Artex task options in the Lab UI.
+- Lab sandbox cleanup on cancellation and periodic orphan reaping.
+
+### Security
+
+- AES-256-GCM encryption for MFA seeds and runtime lab API keys.
+- Inert JSON report storage and plain-text rendering.
+- Non-root containers, read-only root filesystems, dropped capabilities, `no-new-privileges` and
+  network policies.
+- CSRF origin validation, secure cookies, production configuration checks and audit trails.
+
+### Known limitations
+
+- Private preview; not production-ready.
+- The lab profile requires Docker socket access and must not be exposed to untrusted users.
+- Artex currently hits a sandbox workspace `chdir` error in this environment.
+- Strix scans can stall on long LLM calls/timeouts.
+- PostgreSQL RLS, distributed rate limiting, S3 artifact offload, image signing/SBOM and HA
+  validation are not complete.
+- Kubernetes and OIDC assets require environment-specific validation.
+
+[Unreleased]: https://github.com/GerhardBotha97/monarch/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/GerhardBotha97/monarch/releases/tag/v0.1.0

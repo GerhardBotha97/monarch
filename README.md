@@ -1,15 +1,22 @@
 # Monarch
 
+[![CI](https://github.com/GerhardBotha97/monarch/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/GerhardBotha97/monarch/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 **Modular security-tooling control plane — v0.1.0**
 
-Monarch is the management and governance layer for a portfolio of LLM-based security tools. This
-repository implements the full control plane described in [`plan.md`](plan.md): identity and MFA,
-RBAC, declarative tool registration, version history, policies and allowlists, isolated simulations,
-report ingestion, API keys, audit, notifications, metrics, tracing, Docker Compose and Kubernetes
-deployment assets.
+> **Status: private preview.** This is a lab/demo control plane, not production-ready. The optional
+> lab profile requires Docker socket access and must not be exposed to untrusted users. See
+> [Known limitations](#known-limitations).
 
-Monarch is a **management plane**. It does not expose an API that dispatches offensive agents at
-external targets. Simulations run only against bundled synthetic fixtures.
+Monarch is the management and governance layer for a portfolio of LLM-based security tools. This
+repository implements identity and MFA, RBAC, declarative tool registration, version history,
+policies and allowlists, isolated simulations, report ingestion, API keys, audit, notifications,
+metrics, tracing, Docker Compose and Kubernetes deployment assets.
+
+The core control plane is a **management plane**: it does not expose an API that dispatches offensive
+agents at external targets. Simulations run only against bundled synthetic fixtures. The optional lab
+profile runs Strix and Artex only against the fixed local OWASP Juice Shop fixture.
 
 ---
 
@@ -39,26 +46,28 @@ external targets. Simulations run only against bundled synthetic fixtures.
 | Docker Compose deployment | ✅ |
 | Kubernetes manifests and network policies | ✅ (manifests provided, not cluster-tested here) |
 | Lab-only Strix + Artex + Juice Shop profile | ✅ (Docker socket required; isolated network) |
+| Runtime lab LLM credentials, encrypted in PostgreSQL | ✅ |
+| Live Strix console and findings dashboard | ✅ |
+| Lab assessment promotion to Runs/Reports/Engagements | ✅ |
+| Automatic lab findings import | ✅ |
+| Advanced Strix CLI and Artex task options | ✅ (server-validated) |
 | Backup/restore runbook and scripts | ✅ |
 
-Remaining hardening (not release blockers for this implementation): PostgreSQL row-level security is
-still application-enforced because the runtime uses a single workspace role; login rate limiting is
-per-instance; large artifacts remain in PostgreSQL instead of S3; Kubernetes and OIDC need
-environment-specific validation; supply-chain signing/SBOM attestation is not yet wired into CI.
-See [`docs/architecture/platform.md`](docs/architecture/platform.md) for the detailed boundary.
+See [Known limitations](#known-limitations) for the remaining gaps. This is a private preview, not a
+production release.
 
 ---
 
 ## Quick start
 
-Requirements: Docker with Compose v2.
+Requirements: Docker with Compose v2, at least 4 GB of available memory, and free ports `8088`
+(plus `3001` and `8787` if you use the lab profile).
 
 ```bash
-cp .env.example .env
-# Change MONARCH_BOOTSTRAP_ADMIN_PASSWORD, POSTGRES_PASSWORD, MONARCH_API_KEY_PEPPER
-# and MONARCH_ENCRYPTION_KEY before exposing the stack.
-
-docker compose up --build -d
+make init          # creates .env from .env.example
+# edit .env: replace MONARCH_BOOTSTRAP_ADMIN_PASSWORD, POSTGRES_PASSWORD,
+# MONARCH_API_KEY_PEPPER and MONARCH_ENCRYPTION_KEY
+make up
 open http://localhost:8088
 ```
 
@@ -74,7 +83,8 @@ password**. Production rejects the known development password.
 
 The stack runs PostgreSQL, migrations, gateway, worker, web, Caddy, Prometheus and the OpenTelemetry
 collector. Only Caddy publishes a host port (`8088`); PostgreSQL binds to loopback for local gateway
-development only. Download the Caddy/ingress TLS setup before using a real domain.
+development only. Local Compose serves HTTP; use TLS at the reverse proxy or ingress for any shared
+deployment.
 
 ```bash
 make smoke      # API/auth/security checks
@@ -90,7 +100,7 @@ docker compose ps
 Web development expects Node **24.18.0** (pinned in `.nvmrc`; run `nvm use` before `npm ci`).
 
 ```bash
-cp .env.example .env
+make init        # creates .env if needed
 make dev-db      # PostgreSQL on 127.0.0.1:5432
 make migrate
 make run-api     # gateway :8080, public origin http://localhost:5173
@@ -116,9 +126,9 @@ docker compose down -v   # destroys the local database volume
 ## Lab profile: Strix, Artex and Juice Shop
 
 A dedicated, lab-only profile runs Strix in a container, the official Artex stack in a separate
-Compose project, and OWASP Juice Shop as the fixed target. It is **not** part of the default control
-plane and must never be exposed to untrusted users: Strix and the Artex runner need host Docker socket
-access so they can create their own sandbox containers.
+Compose project, and OWASP Juice Shop as the fixed target. It is **not** started by `make up` and must
+never be exposed to untrusted users: Strix and the Artex runner need host Docker socket access so they
+can create their own sandbox containers.
 
 ```bash
 make lab-up
@@ -150,8 +160,9 @@ Services/links:
 
 The Lab page starts only a predefined Strix scan or Artex task against `http://juice-shop:3000`;
 there is no free-form target input. The **Run output** console streams Strix's filtered agent
-progress — turns, tools, LLM calls, coverage and findings — from its internal `strix.log`. Strix
-results can be imported as a Monarch report (enable the Strix reporting integration first). Artex uses
+progress — turns, tools, LLM calls, coverage and findings — from its internal `strix.log`. Strix and
+Artex findings are auto-imported as Monarch reports when the scan or task finishes; manual import
+remains available. Enable the relevant reporting integration in the Tool Registry first. Artex uses
 its own console for the detailed agent view; the console login is `ARTEX` with `ARTEX_ADMIN_PASSWORD`
 (the lab controller initializes it automatically).
 
@@ -282,8 +293,24 @@ lifecycle changes and version registrations are audited in the same transaction.
 - Production checks reject insecure cookies, HTTP public origins, the development API-key pepper and
   missing encryption keys.
 
-Known hardening gaps: PostgreSQL RLS, distributed rate limiting, production OIDC regression testing,
-S3 artifact offload, image signing/SBOM attestations and HA validation.
+---
+
+## Known limitations
+
+Monarch is a **private preview**, not production-ready.
+
+- The lab profile is lab-only. It mounts the Docker socket, runs intentionally vulnerable Juice Shop
+  and must never be exposed to untrusted users.
+- Artex currently hits a sandbox workspace `chdir` error in this environment. Strix can stall on long
+  LLM calls and timeouts.
+- PostgreSQL row-level security is not implemented; workspace isolation is application-enforced.
+- Login rate limiting is per gateway instance, not distributed.
+- Reports and artifacts remain in PostgreSQL; S3/object-storage offload is not implemented.
+- Kubernetes and OIDC assets require environment-specific validation.
+- Image signing, SBOM attestations, HA validation and a production incident-response process are not
+  complete.
+
+See [`docs/architecture/platform.md`](docs/architecture/platform.md) for the detailed boundary.
 
 ---
 
@@ -351,12 +378,23 @@ generation drift checks, web builds, container builds and the Compose E2E suite.
 
 ---
 
-## Design references
+## Documentation and community
 
-- [`plan.md`](plan.md) — full technical design and roadmap.
-- [`docs/architecture/platform.md`](docs/architecture/platform.md) — implemented architecture.
-- [`docs/adr/0002-full-platform.md`](docs/adr/0002-full-platform.md) — full-platform decisions.
-- [`docs/operations/runbook.md`](docs/operations/runbook.md) — operations.
-- [`docs/api/README.md`](docs/api/README.md) — API conventions.
+- [Architecture](docs/architecture/platform.md) — implemented architecture and boundaries.
+- [ADR: full platform](docs/adr/0002-full-platform.md) — design decisions.
+- [Operations runbook](docs/operations/runbook.md) — bootstrap, secret rotation, retention and recovery.
+- [API conventions](docs/api/README.md) and [OpenAPI contract](contracts/openapi.yaml).
+- [Contributing](CONTRIBUTING.md) — setup, tests and pull-request expectations.
+- [Security policy](SECURITY.md) — private vulnerability reporting.
+- [Code of conduct](CODE_OF_CONDUCT.md).
+- [Changelog](CHANGELOG.md).
+- [License](LICENSE).
 
-**Monarch v0.1.0 — Control Plane.** Management and governance only; no offensive execution API.
+**Monarch v0.1.0 — Control Plane.** Core management and governance plane; the optional lab profile
+runs only against the fixed local Juice Shop fixture.
+
+---
+
+## License
+
+MIT. See [LICENSE](LICENSE).
