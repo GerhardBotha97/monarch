@@ -146,7 +146,8 @@ def sign_body(secret: str, timestamp: str, body: bytes) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Submit a normalized Monarch report")
-    parser.add_argument("--url", default=os.environ.get("MONARCH_URL", "http://localhost:8088") + "/api/v1/reports/import")
+    default_url = os.environ.get("MONARCH_URL", "http://localhost:8088").rstrip("/") + "/api/v1/reports/import"
+    parser.add_argument("--url", default=default_url)
     parser.add_argument("--api-key", default=os.environ.get("MONARCH_API_KEY", ""), help="reports:import API key")
     parser.add_argument("--tool", required=True, help="registered tool slug")
     parser.add_argument("--input", required=True, help="findings JSON file, or - for stdin")
