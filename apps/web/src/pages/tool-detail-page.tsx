@@ -223,6 +223,9 @@ export function ToolDetailPage() {
           Updated <span title={formatUTC(item.updated_at)}>{formatRelative(item.updated_at)}</span>
         </span>
       </div>
+      <p className="text-[11px] text-zinc-500">
+        Report imports require Admin state Enabled. Installation and health states are advisory and do not block imports.
+      </p>
 
       {notice ? (
         <Alert variant="success">

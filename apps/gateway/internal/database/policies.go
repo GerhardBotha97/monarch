@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"regexp"
 	"strings"
 	"time"
 
@@ -69,6 +71,7 @@ type AllowlistInput struct {
 }
 
 func (s *Store) CreateAllowlist(ctx context.Context, workspaceID string, in AllowlistInput, actor model.Actor) (model.Allowlist, error) {
+	in.Entries = normalizeStrings(in.Entries)
 	if err := validateAllowlist(in); err != nil {
 		return model.Allowlist{}, err
 	}
@@ -88,7 +91,7 @@ func (s *Store) CreateAllowlist(ctx context.Context, workspaceID string, in Allo
 	if err := replaceAllowlistEntries(ctx, tx, id, in.Entries); err != nil {
 		return model.Allowlist{}, err
 	}
-	if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, "allowlist.created", "allowlist", id, "success", map[string]any{"type": in.Type})); err != nil {
+	if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, "allowlist.created", "allowlist", id, "success", map[string]any{"type": in.Type, "entries": in.Entries})); err != nil {
 		return model.Allowlist{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -98,6 +101,7 @@ func (s *Store) CreateAllowlist(ctx context.Context, workspaceID string, in Allo
 }
 
 func (s *Store) UpdateAllowlist(ctx context.Context, workspaceID, id string, in AllowlistInput, actor model.Actor) (model.Allowlist, error) {
+	in.Entries = normalizeStrings(in.Entries)
 	if err := validateAllowlist(in); err != nil {
 		return model.Allowlist{}, err
 	}
@@ -106,6 +110,26 @@ func (s *Store) UpdateAllowlist(ctx context.Context, workspaceID, id string, in 
 		return model.Allowlist{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	oldRows, err := tx.Query(ctx, `
+		SELECT e.value FROM allowlist_entries e JOIN allowlists a ON a.id = e.allowlist_id
+		WHERE e.allowlist_id = $1::uuid AND a.workspace_id = $2::uuid
+		ORDER BY e.value`, id, workspaceID)
+	if err != nil {
+		return model.Allowlist{}, err
+	}
+	var before []string
+	for oldRows.Next() {
+		var value string
+		if err := oldRows.Scan(&value); err != nil {
+			oldRows.Close()
+			return model.Allowlist{}, err
+		}
+		before = append(before, value)
+	}
+	oldRows.Close()
+	if err := oldRows.Err(); err != nil {
+		return model.Allowlist{}, err
+	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE allowlists SET name = $3, type = $4, description = $5, enabled = $6, updated_at = now()
 		WHERE id = $1::uuid AND workspace_id = $2::uuid`,
@@ -119,7 +143,9 @@ func (s *Store) UpdateAllowlist(ctx context.Context, workspaceID, id string, in 
 	if err := replaceAllowlistEntries(ctx, tx, id, in.Entries); err != nil {
 		return model.Allowlist{}, err
 	}
-	if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, "allowlist.updated", "allowlist", id, "success", nil)); err != nil {
+	if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, "allowlist.updated", "allowlist", id, "success", map[string]any{
+		"type": in.Type, "before": before, "after": in.Entries,
+	})); err != nil {
 		return model.Allowlist{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -129,14 +155,51 @@ func (s *Store) UpdateAllowlist(ctx context.Context, workspaceID, id string, in 
 }
 
 func (s *Store) DeleteAllowlist(ctx context.Context, workspaceID, id string, actor model.Actor) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM allowlists WHERE id = $1::uuid AND workspace_id = $2::uuid`, id, workspaceID)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var name, listType string
+	if err := tx.QueryRow(ctx, `
+		SELECT name, type FROM allowlists WHERE id = $1::uuid AND workspace_id = $2::uuid`,
+		id, workspaceID).Scan(&name, &listType); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return model.ErrNotFound
+		}
+		return err
+	}
+	var entries []string
+	rows, err := tx.Query(ctx, `SELECT value FROM allowlist_entries WHERE allowlist_id = $1::uuid ORDER BY value`, id)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			rows.Close()
+			return err
+		}
+		entries = append(entries, value)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `DELETE FROM allowlists WHERE id = $1::uuid AND workspace_id = $2::uuid`, id, workspaceID)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return model.ErrNotFound
 	}
-	return s.WriteAudit(ctx, newAuditEvent(workspaceID, actor, "allowlist.deleted", "allowlist", id, "success", nil))
+	if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, "allowlist.deleted", "allowlist", id, "success", map[string]any{
+		"name": name, "type": listType, "entries": entries,
+	})); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Store) AllowlistByID(ctx context.Context, workspaceID, id string) (model.Allowlist, error) {
@@ -167,6 +230,8 @@ func (s *Store) AllowlistByID(ctx context.Context, workspaceID, id string) (mode
 	return item, rows.Err()
 }
 
+var allowlistToolPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
 func validateAllowlist(in AllowlistInput) error {
 	if len(in.Name) == 0 || len(in.Name) > 120 {
 		return fmt.Errorf("%w: name is required and must be at most 120 characters", model.ErrInvalid)
@@ -182,7 +247,50 @@ func validateAllowlist(in AllowlistInput) error {
 	if len(in.Entries) > 1000 {
 		return fmt.Errorf("%w: too many entries", model.ErrInvalid)
 	}
+	for _, entry := range in.Entries {
+		switch in.Type {
+		case "client_ip":
+			if !validIPOrCIDR(entry) {
+				return fmt.Errorf("%w: invalid client IP or CIDR entry %q", model.ErrInvalid, entry)
+			}
+		case "user":
+			if !validUserEntry(entry) {
+				return fmt.Errorf("%w: invalid user entry %q", model.ErrInvalid, entry)
+			}
+		case "tool":
+			if !allowlistToolPattern.MatchString(entry) {
+				return fmt.Errorf("%w: invalid tool entry %q", model.ErrInvalid, entry)
+			}
+		}
+	}
 	return nil
+}
+
+func validIPOrCIDR(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	if strings.Contains(value, "/") {
+		_, _, err := net.ParseCIDR(value)
+		return err == nil
+	}
+	return net.ParseIP(value) != nil
+}
+
+func validUserEntry(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	if _, err := uuid.Parse(value); err == nil {
+		return true
+	}
+	if strings.ContainsAny(value, " \t\r\n") {
+		return false
+	}
+	at := strings.LastIndex(value, "@")
+	return at > 0 && at < len(value)-1 && strings.Contains(value[at+1:], ".")
 }
 
 func replaceAllowlistEntries(ctx context.Context, tx pgx.Tx, allowlistID string, entries []string) error {
@@ -201,19 +309,48 @@ func replaceAllowlistEntries(ctx context.Context, tx pgx.Tx, allowlistID string,
 
 func (s *Store) ClientIPAllowed(ctx context.Context, workspaceID, clientIP string) (bool, error) {
 	var lists int
-	var match bool
-	err := s.pool.QueryRow(ctx, `
-		SELECT count(DISTINCT a.id),
-		       EXISTS (
-		         SELECT 1 FROM allowlists a2 JOIN allowlist_entries e ON e.allowlist_id = a2.id
-		         WHERE a2.workspace_id = $1::uuid AND a2.enabled AND a2.type = 'client_ip' AND e.value = $2
-		       )
-		FROM allowlists a
-		WHERE a.workspace_id = $1::uuid AND a.enabled AND a.type = 'client_ip'`, workspaceID, clientIP).Scan(&lists, &match)
+	if err := s.pool.QueryRow(ctx, `
+		SELECT count(DISTINCT a.id) FROM allowlists a
+		WHERE a.workspace_id = $1::uuid AND a.enabled AND a.type = 'client_ip'`, workspaceID).Scan(&lists); err != nil {
+		return false, err
+	}
+	if lists == 0 {
+		return true, nil
+	}
+	ip := net.ParseIP(strings.TrimSpace(clientIP))
+	if ip == nil {
+		return false, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT e.value FROM allowlists a JOIN allowlist_entries e ON e.allowlist_id = a.id
+		WHERE a.workspace_id = $1::uuid AND a.enabled AND a.type = 'client_ip'`, workspaceID)
 	if err != nil {
 		return false, err
 	}
-	return lists == 0 || match, nil
+	defer rows.Close()
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return false, err
+		}
+		if entryMatchesIP(ip, value) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func entryMatchesIP(ip net.IP, value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	if strings.Contains(value, "/") {
+		_, network, err := net.ParseCIDR(value)
+		return err == nil && network.Contains(ip)
+	}
+	candidate := net.ParseIP(value)
+	return candidate != nil && candidate.Equal(ip)
 }
 
 func (s *Store) ToolAllowed(ctx context.Context, workspaceID, toolSlug string) (bool, error) {
@@ -231,6 +368,41 @@ func (s *Store) ToolAllowed(ctx context.Context, workspaceID, toolSlug string) (
 		return false, err
 	}
 	return lists == 0 || match, nil
+}
+
+func (s *Store) UserAllowed(ctx context.Context, workspaceID, userID, email string) (bool, error) {
+	var lists int
+	if err := s.pool.QueryRow(ctx, `
+		SELECT count(DISTINCT a.id) FROM allowlists a
+		WHERE a.workspace_id = $1::uuid AND a.enabled AND a.type = 'user'`, workspaceID).Scan(&lists); err != nil {
+		return false, err
+	}
+	if lists == 0 {
+		return true, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT e.value FROM allowlists a JOIN allowlist_entries e ON e.allowlist_id = a.id
+		WHERE a.workspace_id = $1::uuid AND a.enabled AND a.type = 'user'`, workspaceID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	trimmedID := strings.TrimSpace(userID)
+	trimmedEmail := strings.TrimSpace(email)
+	for rows.Next() {
+		var value string
+		if err := rows.Scan(&value); err != nil {
+			return false, err
+		}
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if (trimmedID != "" && value == trimmedID) || (trimmedEmail != "" && strings.EqualFold(value, trimmedEmail)) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func (s *Store) ListEngagements(ctx context.Context, workspaceID string) ([]model.Engagement, error) {
@@ -276,7 +448,12 @@ func (s *Store) CreateEngagement(ctx context.Context, workspaceID string, in Eng
 		return model.Engagement{}, err
 	}
 	id := uuid.NewString()
-	_, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return model.Engagement{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, `
 		INSERT INTO engagements (id, workspace_id, name, client_name, owner_id, status, authorization_evidence,
 			scope, valid_from, valid_until, review_notes, created_by)
 		VALUES ($1::uuid, $2::uuid, $3, $4, $5::uuid, $6, $7, $8, $9, $10, $11, $12::uuid)`,
@@ -285,7 +462,10 @@ func (s *Store) CreateEngagement(ctx context.Context, workspaceID string, in Eng
 	if err != nil {
 		return model.Engagement{}, fmt.Errorf("create engagement: %w", err)
 	}
-	if err := s.WriteAudit(ctx, newAuditEvent(workspaceID, actor, "engagement.created", "engagement", id, "success", map[string]any{"status": in.Status})); err != nil {
+	if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, "engagement.created", "engagement", id, "success", map[string]any{"status": in.Status})); err != nil {
+		return model.Engagement{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return model.Engagement{}, err
 	}
 	return s.EngagementByID(ctx, workspaceID, id)
@@ -295,7 +475,12 @@ func (s *Store) UpdateEngagement(ctx context.Context, workspaceID, id string, in
 	if err := validateEngagement(in); err != nil {
 		return model.Engagement{}, err
 	}
-	tag, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return model.Engagement{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `
 		UPDATE engagements SET name = $3, client_name = $4, owner_id = $5::uuid, status = $6,
 			authorization_evidence = $7, scope = $8, valid_from = $9, valid_until = $10,
 			review_notes = $11, updated_at = now()
@@ -308,7 +493,10 @@ func (s *Store) UpdateEngagement(ctx context.Context, workspaceID, id string, in
 	if tag.RowsAffected() == 0 {
 		return model.Engagement{}, model.ErrNotFound
 	}
-	if err := s.WriteAudit(ctx, newAuditEvent(workspaceID, actor, "engagement.updated", "engagement", id, "success", map[string]any{"status": in.Status})); err != nil {
+	if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, "engagement.updated", "engagement", id, "success", map[string]any{"status": in.Status})); err != nil {
+		return model.Engagement{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return model.Engagement{}, err
 	}
 	return s.EngagementByID(ctx, workspaceID, id)

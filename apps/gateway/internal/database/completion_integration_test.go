@@ -1,0 +1,207 @@
+package database
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/monarch-security/monarch/apps/gateway/internal/model"
+)
+
+// TestCompleteRunAndJobFencesLease is an integration test. It is skipped unless
+// MONARCH_TEST_DATABASE_URL points at a disposable migrated PostgreSQL database.
+func TestCompleteRunAndJobFencesLease(t *testing.T) {
+	dsn := os.Getenv("MONARCH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set MONARCH_TEST_DATABASE_URL to run the lease-fencing integration test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	store := New(pool)
+
+	workspaceID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO workspaces (id, slug, name) VALUES ($1::uuid, $2, $3)`,
+		workspaceID, "lease-test-"+workspaceID[:8], "Lease Test"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM audit_events WHERE workspace_id = $1::uuid`, workspaceID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1::uuid`, workspaceID)
+	})
+
+	runID := uuid.NewString()
+	jobID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO runs (id, workspace_id, type, module_id, status, started_at)
+		VALUES ($1::uuid, $2::uuid, 'simulation', 'lease-test', 'running', now())`, runID, workspaceID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO jobs (id, workspace_id, run_id, kind, status, attempts, lease_owner, lease_expires_at)
+		VALUES ($1::uuid, $2::uuid, $3::uuid, 'simulation', 'running', 1, 'worker-a', now() + interval '60 seconds')`,
+		jobID, workspaceID, runID); err != nil {
+		t.Fatal(err)
+	}
+
+	artifact := ArtifactInput{
+		Name:     "lease test artifact",
+		Content:  json.RawMessage(`{"findings":[]}`),
+		Metadata: json.RawMessage(`{}`),
+	}
+	actor := model.Actor{Type: "system"}
+
+	if _, err := store.CompleteRunAndJob(ctx, workspaceID, jobID, runID, "worker-b", 1, artifact, actor); !errors.Is(err, model.ErrLeaseLost) {
+		t.Fatalf("wrong lease owner: got %v, want ErrLeaseLost", err)
+	}
+	if _, err := store.CompleteRunAndJob(ctx, workspaceID, jobID, runID, "worker-a", 2, artifact, actor); !errors.Is(err, model.ErrLeaseLost) {
+		t.Fatalf("wrong attempt: got %v, want ErrLeaseLost", err)
+	}
+	item, err := store.CompleteRunAndJob(ctx, workspaceID, jobID, runID, "worker-a", 1, artifact, actor)
+	if err != nil {
+		t.Fatalf("correct completion failed: %v", err)
+	}
+	if item.SHA256 == "" || item.SizeBytes == 0 {
+		t.Fatal("artifact checksum and size were not populated")
+	}
+	if _, err := store.CompleteRunAndJob(ctx, workspaceID, jobID, runID, "worker-a", 1, artifact, actor); !errors.Is(err, model.ErrLeaseLost) {
+		t.Fatalf("second completion: got %v, want ErrLeaseLost", err)
+	}
+
+	var runStatus string
+	if err := pool.QueryRow(ctx, `SELECT status FROM runs WHERE id = $1::uuid`, runID).Scan(&runStatus); err != nil {
+		t.Fatal(err)
+	}
+	if runStatus != "completed" {
+		t.Fatalf("run status = %q, want completed", runStatus)
+	}
+	var artifacts int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM artifacts WHERE run_id = $1::uuid`, runID).Scan(&artifacts); err != nil {
+		t.Fatal(err)
+	}
+	if artifacts != 1 {
+		t.Fatalf("artifacts = %d, want 1", artifacts)
+	}
+	var audits int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE resource_id = $1 AND action = 'run.completed'`, runID).Scan(&audits); err != nil {
+		t.Fatal(err)
+	}
+	if audits != 1 {
+		t.Fatalf("completion audit rows = %d, want 1", audits)
+	}
+}
+
+func TestAppendRunLogConcurrent(t *testing.T) {
+	dsn := os.Getenv("MONARCH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set MONARCH_TEST_DATABASE_URL to run the run-log integration test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	store := New(pool)
+
+	workspaceID := uuid.NewString()
+	runID := uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO workspaces (id, slug, name) VALUES ($1::uuid, $2, $3)`,
+		workspaceID, "log-test-"+workspaceID[:8], "Log Test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO runs (id, workspace_id, type, module_id, status, started_at)
+		VALUES ($1::uuid, $2::uuid, 'simulation', 'log-test', 'running', now())`, runID, workspaceID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM audit_events WHERE workspace_id = $1::uuid`, workspaceID)
+		_, _ = pool.Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1::uuid`, workspaceID)
+	})
+
+	const workers = 10
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers)
+	for index := 0; index < workers; index++ {
+		wg.Add(1)
+		go func(index int) {
+			defer wg.Done()
+			if _, err := store.AppendRunLog(ctx, runID, "info", fmt.Sprintf("concurrent-%d", index)); err != nil {
+				errCh <- err
+			}
+		}(index)
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		t.Fatalf("concurrent append failed: %v", err)
+	}
+	var count, distinct int
+	if err := pool.QueryRow(ctx, `SELECT count(*), count(DISTINCT sequence) FROM run_logs WHERE run_id = $1::uuid`, runID).Scan(&count, &distinct); err != nil {
+		t.Fatal(err)
+	}
+	if count != workers || distinct != workers {
+		t.Fatalf("logs = %d, distinct sequences = %d, want %d", count, distinct, workers)
+	}
+}
+
+func TestReportWorkspaceIsolation(t *testing.T) {
+	dsn := os.Getenv("MONARCH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set MONARCH_TEST_DATABASE_URL to run the workspace-isolation integration test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	store := New(pool)
+
+	workspaceA := uuid.NewString()
+	workspaceB := uuid.NewString()
+	for _, workspace := range []struct{ id, slug string }{
+		{workspaceA, "report-a-" + workspaceA[:8]},
+		{workspaceB, "report-b-" + workspaceB[:8]},
+	} {
+		if _, err := pool.Exec(ctx, `INSERT INTO workspaces (id, slug, name) VALUES ($1::uuid, $2, $3)`,
+			workspace.id, workspace.slug, "Report Test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, workspaceID := range []string{workspaceA, workspaceB} {
+			_, _ = pool.Exec(context.Background(), `DELETE FROM audit_events WHERE workspace_id = $1::uuid`, workspaceID)
+			_, _ = pool.Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1::uuid`, workspaceID)
+		}
+	})
+
+	item, err := insertArtifact(ctx, pool, model.Artifact{
+		WorkspaceID: workspaceA,
+		Kind:        "report",
+		Name:        "workspace isolation artifact",
+		Content:     json.RawMessage(`{"findings":[]}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ReportByID(ctx, workspaceA, item.ID); err != nil {
+		t.Fatalf("owner workspace read failed: %v", err)
+	}
+	if _, err := store.ReportByID(ctx, workspaceB, item.ID); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("cross-workspace read = %v, want ErrNotFound", err)
+	}
+}

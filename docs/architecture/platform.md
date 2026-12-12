@@ -50,8 +50,9 @@ single lease consumer (scale with care because of lease/retry behavior).
   imports. An enabled allowlist with no matching entry denies. Empty categories allow.
 - **Engagements** record client, owner, status, authorization evidence, scope and validity. Report
   imports may reference an engagement; approved and currently valid is required.
-- **Policies** are versioned JSON documents. Creation writes version 1; each update writes a new
-  immutable version. Policy documents are declarative and size-limited.
+- **Policies** are versioned JSON governance records. Creation writes version 1; each update writes a
+  new immutable version. They are not evaluated by the gateway; typed authorization checks and
+  allowlists are the enforced controls.
 - **Settings** cover retention windows, max report size, admin MFA policy and notifications. Unknown
   keys and out-of-bounds values are rejected.
 

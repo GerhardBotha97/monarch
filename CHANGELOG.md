@@ -6,7 +6,31 @@ All notable changes to Monarch are documented here. The format follows
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- Security model and guarantee matrix in `docs/security-model.md`.
+- Integration tests for worker lease fencing, concurrent run-log appends and report workspace
+  isolation.
+- Enforced user allowlists and IP/CIDR matching for client-IP allowlists.
+- PostgreSQL-backed fixed-window rate limiting for API keys, shared across gateway replicas.
+
+### Changed
+
+- Policy documents are now described as governance records rather than runtime rules.
+- Report imports validate the common report envelope and export the exact submitted bytes.
+- The report size limit uses the configured value instead of a separate fixed 25 MiB cap.
+- Tool detail pages state that only Admin state gates imports; installation and health are advisory.
+
+### Fixed
+
+- Worker completion, failure and retry are fenced to the job attempt, lease owner and unexpired
+  lease. The artifact, run state, completion event and audit row commit in one transaction, and a
+  lost heartbeat cancels local work.
+- Expired leases reset the run to `queued`; concurrent run-log appends are serialized per run.
+- Allowlist entries are validated, user allowlists are enforced, and create/update/delete audits
+  record the entry sets.
+- API-key lifecycle, engagement and allowlist deletion audits are atomic with the mutation.
+- Failed API-key authentication and rate-limited attempts are audited.
 
 ## [0.1.1] - 2026-12-12
 

@@ -144,64 +144,90 @@ func processJob(ctx context.Context, store *database.Store, notifier *notify.Ser
 			case <-heartbeatStop:
 				return
 			case <-ticker.C:
-				if err := store.HeartbeatJob(context.Background(), job.ID, cfg.WorkerName); err != nil {
+				ok, err := store.HeartbeatJob(context.Background(), job.ID, cfg.WorkerName)
+				if err != nil {
 					logger.Warn("job heartbeat failed", "job_id", job.ID, "error", err)
+					continue
+				}
+				if !ok {
+					logger.Warn("job lease lost; cancelling local work", "job_id", job.ID)
+					cancel()
+					return
 				}
 			}
 		}
 	}()
 
-	_, runErr := executeSimulation(jobCtx, store, logger, job, workspaceID)
+	artifact, runErr := executeSimulation(jobCtx, store, logger, job)
 	close(heartbeatStop)
-	if runErr != nil {
-		if store.RunCancelled(context.Background(), job.RunID) {
-			_ = store.AppendRunEvent(context.Background(), job.RunID, "run.cancelled", map[string]string{"reason": "cancelled_by_user"})
-			_ = store.FinishRunAndJob(context.Background(), job.ID, job.RunID, "cancelled", "cancelled_by_user")
+
+	if runErr == nil {
+		if artifact == nil {
+			runErr = errors.New("simulation produced no artifact")
+		} else if _, err := store.CompleteRunAndJob(context.Background(), workspaceID, job.ID, job.RunID, cfg.WorkerName, job.Attempts, *artifact, model.Actor{Type: "system"}); err != nil {
+			if errors.Is(err, model.ErrLeaseLost) {
+				logger.Warn("job lease lost before completion", "job_id", job.ID)
+				return
+			}
+			logger.Error("job completion failed", "job_id", job.ID, "error", err)
+			runErr = err
+		} else {
+			notifier.PublishAsync(workspaceID, "run.completed", map[string]any{"run_id": job.RunID, "kind": job.Kind})
+			logger.Info("job completed", "job_id", job.ID, "run_id", job.RunID)
 			return
 		}
-		if errors.Is(runErr, context.DeadlineExceeded) {
-			_ = store.AppendRunEvent(context.Background(), job.RunID, "run.failed", map[string]string{"error": "simulation timeout"})
-			_ = store.FinishRunAndJob(context.Background(), job.ID, job.RunID, "failed", "simulation_timeout")
-			notifier.PublishAsync(workspaceID, "run.failed", map[string]any{"run_id": job.RunID, "error": "simulation timeout"})
-			return
-		}
-		if errors.Is(runErr, context.Canceled) {
-			_ = store.RetryJob(context.Background(), job.ID, job.RunID, 5, "worker shutdown")
-			return
-		}
-		if job.Attempts < job.MaxAttempts {
-			logger.Warn("job failed; scheduling retry", "job_id", job.ID, "error", runErr)
-			_ = store.AppendRunEvent(context.Background(), job.RunID, "run.retrying", map[string]string{"error": runErr.Error()})
-			_ = store.RetryJob(context.Background(), job.ID, job.RunID, 15, runErr.Error())
-			return
-		}
-		_ = store.AppendRunEvent(context.Background(), job.RunID, "run.failed", map[string]string{"error": runErr.Error()})
-		_ = store.FinishRunAndJob(context.Background(), job.ID, job.RunID, "failed", runErr.Error())
-		notifier.PublishAsync(workspaceID, "run.failed", map[string]any{"run_id": job.RunID, "error": runErr.Error()})
-		logger.Error("job failed", "job_id", job.ID, "error", runErr)
+	}
+
+	if store.RunCancelled(context.Background(), job.RunID) {
+		_ = store.FinishRunAndJob(context.Background(), workspaceID, job.ID, job.RunID, cfg.WorkerName, job.Attempts, "cancelled", "cancelled_by_user", model.Actor{Type: "system"})
 		return
 	}
-	notifier.PublishAsync(workspaceID, "run.completed", map[string]any{"run_id": job.RunID, "kind": job.Kind})
-	logger.Info("job completed", "job_id", job.ID, "run_id", job.RunID)
+	if errors.Is(runErr, context.DeadlineExceeded) {
+		if err := store.FinishRunAndJob(context.Background(), workspaceID, job.ID, job.RunID, cfg.WorkerName, job.Attempts, "failed", "simulation_timeout", model.Actor{Type: "system"}); err == nil {
+			notifier.PublishAsync(workspaceID, "run.failed", map[string]any{"run_id": job.RunID, "error": "simulation timeout"})
+		}
+		return
+	}
+	if errors.Is(runErr, context.Canceled) {
+		if err := store.RetryJob(context.Background(), job.ID, job.RunID, cfg.WorkerName, job.Attempts, 5, "worker shutdown"); err != nil && !errors.Is(err, model.ErrLeaseLost) {
+			logger.Warn("job retry release failed", "job_id", job.ID, "error", err)
+		}
+		return
+	}
+	if job.Attempts < job.MaxAttempts {
+		logger.Warn("job failed; scheduling retry", "job_id", job.ID, "error", runErr)
+		if err := store.RetryJob(context.Background(), job.ID, job.RunID, cfg.WorkerName, job.Attempts, 15, runErr.Error()); err != nil {
+			if !errors.Is(err, model.ErrLeaseLost) {
+				logger.Warn("job retry scheduling failed", "job_id", job.ID, "error", err)
+			}
+			return
+		}
+		_ = store.AppendRunEvent(context.Background(), job.RunID, "run.retrying", map[string]string{"error": runErr.Error()})
+		return
+	}
+	if err := store.FinishRunAndJob(context.Background(), workspaceID, job.ID, job.RunID, cfg.WorkerName, job.Attempts, "failed", runErr.Error(), model.Actor{Type: "system"}); err == nil {
+		notifier.PublishAsync(workspaceID, "run.failed", map[string]any{"run_id": job.RunID, "error": runErr.Error()})
+	}
+	logger.Error("job failed", "job_id", job.ID, "error", runErr)
 }
 
 type simulationPayload struct {
 	Definition string `json:"definition"`
 }
 
-func executeSimulation(ctx context.Context, store *database.Store, logger *slog.Logger, job model.Job, workspaceID string) (string, error) {
+func executeSimulation(ctx context.Context, store *database.Store, logger *slog.Logger, job model.Job) (*database.ArtifactInput, error) {
 	var payload simulationPayload
 	if err := json.Unmarshal(job.Payload, &payload); err != nil {
-		return "", fmt.Errorf("invalid job payload: %w", err)
+		return nil, fmt.Errorf("invalid job payload: %w", err)
 	}
 	if payload.Definition == "" {
-		return "", errors.New("simulation definition is missing")
+		return nil, errors.New("simulation definition is missing")
 	}
 	if err := store.MarkRunRunning(ctx, job.RunID); err != nil {
-		return "", err
+		return nil, err
 	}
 	if err := store.AppendRunEvent(ctx, job.RunID, "run.started", map[string]string{"definition": payload.Definition}); err != nil {
-		return "", err
+		return nil, err
 	}
 
 	steps := []struct {
@@ -221,22 +247,22 @@ func executeSimulation(ctx context.Context, store *database.Store, logger *slog.
 	}
 	for index, step := range steps {
 		if ok := sleepOrCancel(ctx, store, job.RunID, 250*time.Millisecond); !ok {
-			return "", context.Canceled
+			return nil, context.Canceled
 		}
 		if _, err := store.AppendRunLog(ctx, job.RunID, step.level, step.message); err != nil {
-			return "", err
+			return nil, err
 		}
 		if index == 4 {
 			if err := store.AppendRunEvent(ctx, job.RunID, "run.progress", map[string]int{"percent": 40}); err != nil {
-				return "", err
+				return nil, err
 			}
 		}
 	}
 	if ok := sleepOrCancel(ctx, store, job.RunID, 300*time.Millisecond); !ok {
-		return "", context.Canceled
+		return nil, context.Canceled
 	}
 	if store.RunCancelled(ctx, job.RunID) {
-		return "", context.Canceled
+		return nil, context.Canceled
 	}
 	report := map[string]any{
 		"schema_version": "1.0",
@@ -256,20 +282,15 @@ func executeSimulation(ctx context.Context, store *database.Store, logger *slog.
 	}
 	content, _ := json.Marshal(report)
 	metadata, _ := json.Marshal(map[string]any{"synthetic": true, "definition": payload.Definition})
-	if _, err := store.CreateRunArtifact(ctx, workspaceID, job.RunID, nil, "Synthetic assessment report", content, metadata); err != nil {
-		return "", err
+	if _, err := store.AppendRunLog(ctx, job.RunID, "info", "Simulation work finished; committing result"); err != nil {
+		return nil, err
 	}
-	if _, err := store.AppendRunLog(ctx, job.RunID, "info", "Simulation completed; artifact persisted"); err != nil {
-		return "", err
-	}
-	if err := store.AppendRunEvent(ctx, job.RunID, "run.completed", map[string]string{"definition": payload.Definition}); err != nil {
-		return "", err
-	}
-	if err := store.FinishRunAndJob(ctx, job.ID, job.RunID, "completed", "success"); err != nil {
-		return "", err
-	}
-	logger.Info("simulation completed", "run_id", job.RunID, "definition", payload.Definition)
-	return "success", nil
+	logger.Info("simulation work finished", "run_id", job.RunID, "definition", payload.Definition)
+	return &database.ArtifactInput{
+		Name:     "Synthetic assessment report",
+		Content:  content,
+		Metadata: metadata,
+	}, nil
 }
 
 func sleepOrCancel(ctx context.Context, store *database.Store, runID string, duration time.Duration) bool {

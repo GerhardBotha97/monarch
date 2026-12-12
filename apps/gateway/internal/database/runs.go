@@ -207,7 +207,8 @@ func (s *Store) CancelRun(ctx context.Context, workspaceID, id string, actor mod
 		return model.Run{}, err
 	}
 	_, err = tx.Exec(ctx, `
-		UPDATE jobs SET status = 'cancelled', completed_at = now(), updated_at = now()
+		UPDATE jobs SET status = 'cancelled', completed_at = now(), updated_at = now(),
+			lease_owner = NULL, lease_expires_at = NULL
 		WHERE run_id = $1::uuid AND status IN ('queued', 'running')`, id)
 	if err != nil {
 		return model.Run{}, err
@@ -271,8 +272,19 @@ func (s *Store) RunEvents(ctx context.Context, runID string, afterID int64, limi
 }
 
 func (s *Store) AppendRunLog(ctx context.Context, runID, level, message string) (model.RunLog, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return model.RunLog{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	// Serialize sequence allocation per run. The previous max+1 approach could
+	// collide under concurrent attempts; the transaction-scoped advisory lock
+	// makes the read, insert and run counter update one ordered operation.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, runID); err != nil {
+		return model.RunLog{}, fmt.Errorf("lock run log sequence: %w", err)
+	}
 	var item model.RunLog
-	err := s.pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		WITH next AS (
 			SELECT COALESCE(max(sequence), 0) + 1 AS sequence FROM run_logs WHERE run_id = $1::uuid
 		), inserted AS (
@@ -287,15 +299,22 @@ func (s *Store) AppendRunLog(ctx context.Context, runID, level, message string) 
 	if err != nil {
 		return model.RunLog{}, fmt.Errorf("append run log: %w", err)
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return model.RunLog{}, err
+	}
 	return item, nil
 }
 
 func (s *Store) AppendRunEvent(ctx context.Context, runID, eventType string, detail any) error {
+	return appendRunEvent(ctx, s.pool, runID, eventType, detail)
+}
+
+func appendRunEvent(ctx context.Context, q queryer, runID, eventType string, detail any) error {
 	encoded, err := json.Marshal(detail)
 	if err != nil {
 		encoded = []byte(`{}`)
 	}
-	_, err = s.pool.Exec(ctx, `INSERT INTO run_events (run_id, event_type, detail) VALUES ($1::uuid, $2, $3::jsonb)`, runID, eventType, encoded)
+	_, err = q.Exec(ctx, `INSERT INTO run_events (run_id, event_type, detail) VALUES ($1::uuid, $2, $3::jsonb)`, runID, eventType, encoded)
 	return err
 }
 
@@ -350,19 +369,14 @@ func (s *Store) ClaimJob(ctx context.Context, workerName string) (model.Job, err
 	return job, nil
 }
 
-func (s *Store) HeartbeatJob(ctx context.Context, jobID, workerName string) error {
-	_, err := s.pool.Exec(ctx, `
+func (s *Store) HeartbeatJob(ctx context.Context, jobID, workerName string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
 		UPDATE jobs SET heartbeat_at = now(), lease_expires_at = now() + interval '60 seconds', updated_at = now()
 		WHERE id = $1::uuid AND lease_owner = $2 AND status = 'running'`, jobID, workerName)
-	return err
-}
-
-func (s *Store) FinishJob(ctx context.Context, jobID, status, lastError string) error {
-	_, err := s.pool.Exec(ctx, `
-		UPDATE jobs SET status = $2, last_error = NULLIF($3, ''), completed_at = now(), updated_at = now(),
-			lease_owner = NULL, lease_expires_at = NULL
-		WHERE id = $1::uuid`, jobID, status, lastError)
-	return err
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 func (s *Store) RequeueExpiredJobs(ctx context.Context) (int, error) {
@@ -384,7 +398,7 @@ func (s *Store) RequeueExpiredJobs(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	var failedRuns []string
+	var failedRuns, requeuedRuns []string
 	count := 0
 	for rows.Next() {
 		var runID, status string
@@ -393,13 +407,23 @@ func (s *Store) RequeueExpiredJobs(ctx context.Context) (int, error) {
 			return 0, err
 		}
 		count++
-		if status == "failed" {
+		switch status {
+		case "failed":
 			failedRuns = append(failedRuns, runID)
+		case "queued":
+			requeuedRuns = append(requeuedRuns, runID)
 		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return 0, err
+	}
+	for _, runID := range requeuedRuns {
+		if _, err := tx.Exec(ctx, `
+			UPDATE runs SET status = 'queued', started_at = NULL, exit_reason = 'retrying'
+			WHERE id = $1::uuid AND status IN ('queued', 'running')`, runID); err != nil {
+			return 0, err
+		}
 	}
 	for _, runID := range failedRuns {
 		if _, err := tx.Exec(ctx, `
@@ -414,35 +438,158 @@ func (s *Store) RequeueExpiredJobs(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-func (s *Store) RetryJob(ctx context.Context, jobID, runID string, delaySeconds int, lastError string) error {
-	_, err := s.pool.Exec(ctx, `
-		UPDATE jobs SET status = 'queued', available_at = now() + make_interval(secs => $2),
-			lease_owner = NULL, lease_expires_at = NULL, last_error = $3, updated_at = now()
-		WHERE id = $1::uuid`, jobID, delaySeconds, lastError)
-	if err != nil {
-		return err
-	}
-	_, err = s.pool.Exec(ctx, `
-		UPDATE runs SET status = 'queued', started_at = NULL, exit_reason = 'retrying'
-		WHERE id = $1::uuid AND status IN ('running', 'queued')`, runID)
-	return err
-}
-
-func (s *Store) FinishRunAndJob(ctx context.Context, jobID, runID, status, reason string) error {
+func (s *Store) RetryJob(ctx context.Context, jobID, runID, workerName string, attempt, delaySeconds int, lastError string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	var leasedRunID string
+	err = tx.QueryRow(ctx, `
+		UPDATE jobs SET status = 'queued', available_at = now() + make_interval(secs => $4),
+			lease_owner = NULL, lease_expires_at = NULL, last_error = $5, updated_at = now()
+		WHERE id = $1::uuid AND status = 'running' AND attempts = $2 AND lease_owner = $3
+		  AND lease_expires_at > now()
+		RETURNING run_id::text`, jobID, attempt, workerName, delaySeconds, lastError).Scan(&leasedRunID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return model.ErrLeaseLost
+	}
+	if err != nil {
+		return fmt.Errorf("retry job: %w", err)
+	}
+	if leasedRunID != runID {
+		return fmt.Errorf("retry job: lease run mismatch")
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE runs SET status = 'queued', started_at = NULL, exit_reason = 'retrying'
+		WHERE id = $1::uuid AND status IN ('running', 'queued')`, runID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// ArtifactInput is the report a worker writes atomically with job completion.
+type ArtifactInput struct {
+	ToolID   *string
+	Name     string
+	Content  json.RawMessage
+	Metadata json.RawMessage
+}
+
+// CompleteRunAndJob commits a worker result only while the caller still owns
+// the job lease. The artifact, run state, completion event and audit row are
+// written in the same transaction, so a stale or retried attempt cannot leave
+// partial output behind.
+func (s *Store) CompleteRunAndJob(ctx context.Context, workspaceID, jobID, runID, workerName string, attempt int, artifact ArtifactInput, actor model.Actor) (model.Artifact, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return model.Artifact{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var leasedRunID string
+	err = tx.QueryRow(ctx, `
+		UPDATE jobs SET status = 'completed', completed_at = now(), updated_at = now(),
+			lease_owner = NULL, lease_expires_at = NULL
+		WHERE id = $1::uuid AND status = 'running' AND attempts = $2 AND lease_owner = $3
+		  AND lease_expires_at > now()
+		RETURNING run_id::text`, jobID, attempt, workerName).Scan(&leasedRunID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return model.Artifact{}, model.ErrLeaseLost
+	}
+	if err != nil {
+		return model.Artifact{}, fmt.Errorf("complete job: %w", err)
+	}
+	if leasedRunID != runID {
+		return model.Artifact{}, fmt.Errorf("complete job: lease run mismatch")
+	}
+
+	tag, err := tx.Exec(ctx, `
+		UPDATE runs SET status = 'completed', completed_at = now(), exit_reason = 'success',
+			duration_ms = COALESCE(EXTRACT(EPOCH FROM (now() - started_at)) * 1000, 0)::int
+		WHERE id = $1::uuid AND status IN ('queued', 'running')`, runID)
+	if err != nil {
+		return model.Artifact{}, err
+	}
+	if tag.RowsAffected() == 0 {
+		return model.Artifact{}, fmt.Errorf("%w: run is not active", model.ErrInvalidTransition)
+	}
+
+	item, err := insertArtifact(ctx, tx, model.Artifact{
+		WorkspaceID:  workspaceID,
+		RunID:        &runID,
+		ToolID:       artifact.ToolID,
+		Kind:         "report",
+		Name:         artifact.Name,
+		ContentType:  "application/json",
+		Content:      artifact.Content,
+		ContentBytes: artifact.Content,
+		Metadata:     artifact.Metadata,
+	})
+	if err != nil {
+		return model.Artifact{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE runs SET artifact_count = artifact_count + 1 WHERE id = $1::uuid`, runID); err != nil {
+		return model.Artifact{}, err
+	}
+	if err := appendRunEvent(ctx, tx, runID, "run.completed", map[string]any{
+		"job_id": jobID, "attempt": attempt, "artifact_id": item.ID,
+	}); err != nil {
+		return model.Artifact{}, err
+	}
+	if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, "run.completed", "run", runID, "success", map[string]any{
+		"job_id": jobID, "attempt": attempt, "artifact_id": item.ID,
+	})); err != nil {
+		return model.Artifact{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return model.Artifact{}, err
+	}
+	return item, nil
+}
+
+// FinishRunAndJob records a terminal failed or cancelled outcome while the
+// caller still owns the job lease.
+func (s *Store) FinishRunAndJob(ctx context.Context, workspaceID, jobID, runID, workerName string, attempt int, status, reason string, actor model.Actor) error {
+	if status != "failed" && status != "cancelled" {
+		return fmt.Errorf("%w: status must be failed or cancelled", model.ErrInvalid)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var leasedRunID string
+	err = tx.QueryRow(ctx, `
+		UPDATE jobs SET status = $4, completed_at = now(), updated_at = now(),
+			lease_owner = NULL, lease_expires_at = NULL
+		WHERE id = $1::uuid AND status = 'running' AND attempts = $2 AND lease_owner = $3
+		  AND lease_expires_at > now()
+		RETURNING run_id::text`, jobID, attempt, workerName, status).Scan(&leasedRunID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return model.ErrLeaseLost
+	}
+	if err != nil {
+		return fmt.Errorf("finish job: %w", err)
+	}
+	if leasedRunID != runID {
+		return fmt.Errorf("finish job: lease run mismatch")
+	}
+
 	if _, err := tx.Exec(ctx, `
 		UPDATE runs SET status = $2, completed_at = now(), exit_reason = $3,
 			duration_ms = COALESCE(EXTRACT(EPOCH FROM (now() - started_at)) * 1000, 0)::int
 		WHERE id = $1::uuid AND status IN ('queued', 'running')`, runID, status, reason); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `
-		UPDATE jobs SET status = $2, completed_at = now(), updated_at = now(), lease_owner = NULL, lease_expires_at = NULL
-		WHERE id = $1::uuid`, jobID, status); err != nil {
+	eventType := "run." + status
+	detail := map[string]any{"job_id": jobID, "attempt": attempt, "reason": reason}
+	if err := appendRunEvent(ctx, tx, runID, eventType, detail); err != nil {
+		return err
+	}
+	if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, eventType, "run", runID, "success", detail)); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -470,26 +617,6 @@ func (s *Store) RunArtifacts(ctx context.Context, runID string) ([]model.Artifac
 		items = append(items, item)
 	}
 	return items, rows.Err()
-}
-
-func (s *Store) CreateRunArtifact(ctx context.Context, workspaceID, runID string, toolID *string, name string, content json.RawMessage, metadata json.RawMessage) (model.Artifact, error) {
-	artifact, err := insertArtifact(ctx, s.pool, model.Artifact{
-		WorkspaceID: workspaceID,
-		RunID:       &runID,
-		ToolID:      toolID,
-		Kind:        "report",
-		Name:        name,
-		ContentType: "application/json",
-		Content:     content,
-		Metadata:    metadata,
-	})
-	if err != nil {
-		return model.Artifact{}, err
-	}
-	if _, err := s.pool.Exec(ctx, `UPDATE runs SET artifact_count = artifact_count + 1 WHERE id = $1::uuid`, runID); err != nil {
-		return model.Artifact{}, err
-	}
-	return artifact, nil
 }
 
 func (s *Store) SimulationMetrics(ctx context.Context, workspaceID string) (total, completed, failed, cancelled int64, meanMS int64, err error) {

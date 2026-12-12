@@ -159,7 +159,12 @@ func (s *Store) ListAPIKeysForUser(ctx context.Context, workspaceID, userID stri
 
 func (s *Store) CreateAPIKey(ctx context.Context, item model.APIKey, secretHash string, actor model.Actor) (model.APIKey, error) {
 	item.ID = uuid.NewString()
-	_, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return model.APIKey{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, `
 		INSERT INTO api_keys (id, workspace_id, service_account_id, user_id, name, key_id, secret_hash,
 			scopes, allowed_cidrs, rate_limit_per_minute, expires_at, created_by)
 		VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12::uuid)`,
@@ -169,10 +174,13 @@ func (s *Store) CreateAPIKey(ctx context.Context, item model.APIKey, secretHash 
 	if err != nil {
 		return model.APIKey{}, fmt.Errorf("create api key: %w", err)
 	}
-	if err := s.WriteAudit(ctx, newAuditEvent(item.WorkspaceID, actor, "api_key.created", "api_key", item.ID, "success", map[string]any{
+	if err := insertAudit(ctx, tx, newAuditEvent(item.WorkspaceID, actor, "api_key.created", "api_key", item.ID, "success", map[string]any{
 		"scopes": item.Scopes,
 		"name":   item.Name,
 	})); err != nil {
+		return model.APIKey{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return model.APIKey{}, err
 	}
 	return s.APIKeyByID(ctx, item.WorkspaceID, item.ID)
@@ -227,22 +235,55 @@ func (s *Store) TouchAPIKey(ctx context.Context, id string) {
 	_, _ = s.pool.Exec(ctx, `UPDATE api_keys SET last_used_at = now() WHERE id = $1::uuid AND (last_used_at IS NULL OR last_used_at < now() - interval '60 seconds')`, id)
 }
 
+// AllowAPIKeyRate increments the key's fixed one-minute window in PostgreSQL.
+// The row-level upsert is atomic across gateway replicas, unlike the previous
+// in-process counter.
+func (s *Store) AllowAPIKeyRate(ctx context.Context, apiKeyID string, limit int) (bool, error) {
+	if limit <= 0 {
+		return true, nil
+	}
+	var count int
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO api_key_rate_windows (api_key_id, window_start, count)
+		VALUES ($1::uuid, date_trunc('minute', now()), 1)
+		ON CONFLICT (api_key_id, window_start)
+		DO UPDATE SET count = api_key_rate_windows.count + 1
+		RETURNING count`, apiKeyID).Scan(&count)
+	if err != nil {
+		return false, err
+	}
+	return count <= limit, nil
+}
+
 func (s *Store) RevokeAPIKey(ctx context.Context, workspaceID, id string, actor model.Actor) (model.APIKey, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE id = $1::uuid AND workspace_id = $2::uuid AND revoked_at IS NULL`, id, workspaceID)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return model.APIKey{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `UPDATE api_keys SET revoked_at = now() WHERE id = $1::uuid AND workspace_id = $2::uuid AND revoked_at IS NULL`, id, workspaceID)
 	if err != nil {
 		return model.APIKey{}, fmt.Errorf("revoke api key: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return model.APIKey{}, model.ErrNotFound
 	}
-	if err := s.WriteAudit(ctx, newAuditEvent(workspaceID, actor, "api_key.revoked", "api_key", id, "success", nil)); err != nil {
+	if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, "api_key.revoked", "api_key", id, "success", nil)); err != nil {
+		return model.APIKey{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return model.APIKey{}, err
 	}
 	return s.APIKeyByID(ctx, workspaceID, id)
 }
 
 func (s *Store) RotateAPIKey(ctx context.Context, workspaceID, id, newKeyID, newSecretHash string, actor model.Actor) (model.APIKey, error) {
-	tag, err := s.pool.Exec(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return model.APIKey{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `
 		UPDATE api_keys SET key_id = $3, secret_hash = $4, revoked_at = NULL, last_used_at = NULL
 		WHERE id = $1::uuid AND workspace_id = $2::uuid`, id, workspaceID, newKeyID, newSecretHash)
 	if err != nil {
@@ -251,7 +292,10 @@ func (s *Store) RotateAPIKey(ctx context.Context, workspaceID, id, newKeyID, new
 	if tag.RowsAffected() == 0 {
 		return model.APIKey{}, model.ErrNotFound
 	}
-	if err := s.WriteAudit(ctx, newAuditEvent(workspaceID, actor, "api_key.rotated", "api_key", id, "success", nil)); err != nil {
+	if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, "api_key.rotated", "api_key", id, "success", nil)); err != nil {
+		return model.APIKey{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return model.APIKey{}, err
 	}
 	return s.APIKeyByID(ctx, workspaceID, id)

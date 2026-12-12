@@ -39,6 +39,9 @@ We aim to acknowledge reports within **3 business days** and provide a remediati
 - Findings produced by Strix or Artex against Juice Shop are expected; they are not Monarch
   vulnerabilities.
 
+See [`docs/security-model.md`](docs/security-model.md) for the enforced-versus-recorded control
+matrix and the remaining boundaries.
+
 ## Security expectations for deployments
 
 - Use TLS for the public origin. If PostgreSQL is not on a trusted private network, configure verified

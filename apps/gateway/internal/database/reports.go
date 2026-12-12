@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,8 +21,15 @@ func insertArtifact(ctx context.Context, q queryer, item model.Artifact) (model.
 	if item.ID == "" {
 		item.ID = uuid.NewString()
 	}
+	if len(item.Content) == 0 && len(item.ContentBytes) > 0 {
+		item.Content = json.RawMessage(item.ContentBytes)
+	}
+	if len(item.ContentBytes) == 0 {
+		item.ContentBytes = []byte(item.Content)
+	}
 	if len(item.Content) == 0 {
 		item.Content = json.RawMessage(`{}`)
+		item.ContentBytes = []byte(`{}`)
 	}
 	if len(item.Metadata) == 0 {
 		item.Metadata = json.RawMessage(`{}`)
@@ -32,17 +40,17 @@ func insertArtifact(ctx context.Context, q queryer, item model.Artifact) (model.
 	if item.Kind == "" {
 		item.Kind = "report"
 	}
-	sum := sha256.Sum256(item.Content)
+	sum := sha256.Sum256(item.ContentBytes)
 	item.SHA256 = hex.EncodeToString(sum[:])
-	item.SizeBytes = int64(len(item.Content))
+	item.SizeBytes = int64(len(item.ContentBytes))
 	err := q.QueryRow(ctx, `
 		INSERT INTO artifacts (
 			id, workspace_id, run_id, tool_id, engagement_id, kind, name, content_type,
-			size_bytes, sha256, content, metadata, idempotency_key, created_by, expires_at
-		) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, $13, $14::uuid, $15)
+			size_bytes, sha256, content, content_bytes, metadata, idempotency_key, created_by, expires_at
+		) VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8, $9, $10, $11::jsonb, $12, $13::jsonb, $14, $15::uuid, $16)
 		RETURNING created_at`,
 		item.ID, item.WorkspaceID, nullableUUID(item.RunID), nullableUUID(item.ToolID), nullableUUID(item.EngagementID),
-		item.Kind, item.Name, item.ContentType, item.SizeBytes, item.SHA256, item.Content, item.Metadata,
+		item.Kind, item.Name, item.ContentType, item.SizeBytes, item.SHA256, item.Content, item.ContentBytes, item.Metadata,
 		item.IdempotencyKey, nullableUUID(item.CreatedBy), item.ExpiresAt,
 	).Scan(&item.CreatedAt)
 	if err != nil {
@@ -72,15 +80,14 @@ type ReportImportInput struct {
 }
 
 func (s *Store) ImportReport(ctx context.Context, in ReportImportInput, actor model.Actor) (model.Artifact, model.Run, error) {
-	if in.MaxSizeBytes > 0 && int64(len(in.Content)) > in.MaxSizeBytes {
+	if len(in.Content) == 0 {
+		return model.Artifact{}, model.Run{}, fmt.Errorf("%w: report content is required", model.ErrInvalid)
+	}
+	if in.MaxSizeBytes <= 0 {
+		in.MaxSizeBytes = 25 * 1024 * 1024
+	}
+	if int64(len(in.Content)) > in.MaxSizeBytes {
 		return model.Artifact{}, model.Run{}, fmt.Errorf("%w: report exceeds the maximum size", model.ErrInvalid)
-	}
-	if len(in.Content) == 0 || len(in.Content) > 25*1024*1024 {
-		return model.Artifact{}, model.Run{}, fmt.Errorf("%w: report content is required and limited to 25 MB", model.ErrInvalid)
-	}
-	var parsed any
-	if err := json.Unmarshal(in.Content, &parsed); err != nil {
-		return model.Artifact{}, model.Run{}, fmt.Errorf("%w: report content must be valid JSON", model.ErrInvalid)
 	}
 
 	tx, err := s.pool.Begin(ctx)
@@ -113,6 +120,24 @@ func (s *Store) ImportReport(ctx context.Context, in ReportImportInput, actor mo
 	}
 	if in.ReportSchema != "" && in.ReportSchema != schema {
 		return model.Artifact{}, model.Run{}, fmt.Errorf("%w: unsupported report schema version", model.ErrInvalid)
+	}
+	if err := ValidateReportContent(in.Content, schema); err != nil {
+		return model.Artifact{}, model.Run{}, err
+	}
+	metadata := map[string]any{}
+	if len(in.Metadata) > 0 {
+		var decoded map[string]any
+		if err := json.Unmarshal(in.Metadata, &decoded); err == nil && decoded != nil {
+			metadata = decoded
+		}
+	}
+	metadata["tool_slug"] = slug
+	metadata["report_schema_version"] = schema
+	if in.ToolVersion != nil && strings.TrimSpace(*in.ToolVersion) != "" {
+		metadata["tool_version"] = strings.TrimSpace(*in.ToolVersion)
+	}
+	if encoded, err := json.Marshal(metadata); err == nil {
+		in.Metadata = encoded
 	}
 	if in.EngagementID != nil {
 		ok, err := s.EngagementUsable(ctx, in.WorkspaceID, *in.EngagementID)
@@ -165,6 +190,7 @@ func (s *Store) ImportReport(ctx context.Context, in ReportImportInput, actor mo
 		Name:           in.Title,
 		ContentType:    "application/json",
 		Content:        in.Content,
+		ContentBytes:   in.Content,
 		Metadata:       in.Metadata,
 		IdempotencyKey: in.IdempotencyKey,
 		CreatedBy:      &in.UserID,
@@ -253,7 +279,8 @@ func (s *Store) ReportByID(ctx context.Context, workspaceID, id string) (model.A
 	return s.scanArtifact(s.pool.QueryRow(ctx, `
 		SELECT a.id::text, a.workspace_id::text, a.run_id::text, a.tool_id::text, t.slug, t.name,
 		       a.engagement_id::text, a.kind, a.name, a.content_type, a.size_bytes, a.sha256,
-		       a.content, a.metadata, a.idempotency_key, a.created_by::text, a.created_at, a.expires_at
+		       COALESCE(a.content_bytes, convert_to(a.content::text, 'UTF8')),
+		       a.metadata, a.idempotency_key, a.created_by::text, a.created_at, a.expires_at
 		FROM artifacts a LEFT JOIN tools t ON t.id = a.tool_id
 		WHERE a.workspace_id = $1::uuid AND a.id = $2::uuid AND a.kind = 'report'`, workspaceID, id))
 }

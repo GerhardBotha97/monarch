@@ -49,6 +49,10 @@ docker compose logs otel --tail=50
 - `/metrics` is internal; Caddy never routes it.
 - OTLP traces are enabled by default to `http://otel:4318` in Compose. Set
   `MONARCH_OTLP_ENDPOINT` for another collector.
+- The enforced-versus-recorded control matrix is in
+  [`docs/security-model.md`](../security-model.md). Worker completion is lease-fenced; report imports
+  validate the common envelope and export the submitted bytes; allowlists support client IP/CIDR,
+  user and tool entries; policy documents are governance records, not runtime rules.
 
 ## 4. Backup and restore
 
