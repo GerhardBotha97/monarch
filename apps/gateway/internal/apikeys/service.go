@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"net"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/monarch-security/monarch/apps/gateway/internal/database"
@@ -27,16 +26,14 @@ var AllowedScopes = map[string]bool{
 }
 
 type Service struct {
-	store   *database.Store
-	pepper  []byte
-	limiter *keyLimiter
+	store  *database.Store
+	pepper []byte
 }
 
 func NewService(store *database.Store, pepper string) *Service {
 	return &Service{
-		store:   store,
-		pepper:  []byte(pepper),
-		limiter: newKeyLimiter(),
+		store:  store,
+		pepper: []byte(pepper),
 	}
 }
 
@@ -114,7 +111,11 @@ func (s *Service) Authenticate(ctx context.Context, token, clientIP string) (mod
 	if !cidrAllowed(clientIP, item.AllowedCIDRs) {
 		return model.Identity{}, model.APIKey{}, model.ErrForbidden
 	}
-	if !s.limiter.Allow(item.ID, item.RateLimitPerMin) {
+	allowed, err := s.store.AllowAPIKeyRate(ctx, item.ID, item.RateLimitPerMin)
+	if err != nil {
+		return model.Identity{}, model.APIKey{}, err
+	}
+	if !allowed {
 		return model.Identity{}, model.APIKey{}, model.ErrRateLimited
 	}
 	s.store.TouchAPIKey(ctx, item.ID)
@@ -253,38 +254,4 @@ func normalizeList(values []string) []string {
 		}
 	}
 	return result
-}
-
-type limitEntry struct {
-	count int
-	reset time.Time
-}
-
-type keyLimiter struct {
-	mu      sync.Mutex
-	entries map[string]limitEntry
-}
-
-func newKeyLimiter() *keyLimiter {
-	return &keyLimiter{entries: map[string]limitEntry{}}
-}
-
-func (l *keyLimiter) Allow(key string, limit int) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	entry, ok := l.entries[key]
-	if !ok || now.After(entry.reset) {
-		entry = limitEntry{reset: now.Add(time.Minute)}
-	}
-	entry.count++
-	l.entries[key] = entry
-	if len(l.entries) > 10000 {
-		for k, v := range l.entries {
-			if now.After(v.reset) {
-				delete(l.entries, k)
-			}
-		}
-	}
-	return entry.count <= limit
 }

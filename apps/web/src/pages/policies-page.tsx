@@ -40,11 +40,11 @@ export function PoliciesPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader eyebrow="Governance" title="Policies & Allowlists" description="Versioned policy records and deny-by-default allowlists evaluated by the gateway." />
+      <PageHeader eyebrow="Governance" title="Policies & Allowlists" description="Versioned governance records and deny-by-default allowlists evaluated by the gateway." />
 
       <Card>
         <CardHeader className="flex-row items-start justify-between space-y-0">
-          <div><CardTitle>Policies</CardTitle><CardDescription>Every edit creates a new immutable policy version.</CardDescription></div>
+          <div><CardTitle>Policies</CardTitle><CardDescription>Every edit creates a new immutable governance record. These documents are not evaluated by the gateway.</CardDescription></div>
           {canManage ? <Button size="sm" onClick={() => setPolicyModal("new")}><Plus /> New policy</Button> : null}
         </CardHeader>
         <CardContent className="p-0">
@@ -59,7 +59,7 @@ export function PoliciesPage() {
 
       <Card>
         <CardHeader className="flex-row items-start justify-between space-y-0">
-          <div><CardTitle>Allowlists</CardTitle><CardDescription>Enabled client IP and tool allowlists are enforced on API requests and report imports.</CardDescription></div>
+          <div><CardTitle>Allowlists</CardTitle><CardDescription>Enabled client IP, user and tool allowlists are enforced at request and report-import boundaries.</CardDescription></div>
           {canManage ? <Button size="sm" onClick={() => setAllowlistModal("new")}><Plus /> New allowlist</Button> : null}
         </CardHeader>
         <CardContent className="p-0">
@@ -93,7 +93,7 @@ function PolicyModal({ policy, onClose, onSaved }: { policy: Policy | null; onCl
       : createPolicy({ name, type, description, enabled, document: parsed, note }),
   });
   return (
-    <Modal open title={policy ? `Edit ${policy.name}` : "New policy"} description="Policy documents are declarative JSON. They cannot contain executable commands." onClose={onClose} wide>
+    <Modal open title={policy ? `Edit ${policy.name}` : "New policy"} description="Policy documents are declarative JSON governance records. They are versioned and audited but are not executed by the gateway." onClose={onClose} wide>
       <form className="space-y-4" onSubmit={(event) => {
         event.preventDefault();
         try { const parsed = JSON.parse(document); setJsonError(null); mutation.mutate(parsed, { onSuccess: onSaved }); }
@@ -128,7 +128,7 @@ function AllowlistModal({ allowlist, onClose, onSaved }: { allowlist: Allowlist 
     },
   });
   return (
-    <Modal open title={allowlist ? `Edit ${allowlist.name}` : "New allowlist"} description="Use one entry per line. Client IP allowlists accept addresses or CIDRs; tool allowlists accept tool slugs." onClose={onClose}>
+    <Modal open title={allowlist ? `Edit ${allowlist.name}` : "New allowlist"} description="Use one entry per line. Client IP allowlists accept addresses or CIDRs; user allowlists accept user IDs or email addresses; tool allowlists accept tool slugs." onClose={onClose}>
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); mutation.mutate(undefined, { onSuccess: onSaved }); }}>
         {mutation.isError ? <Alert variant="danger">{errorMessage(mutation.error)}</Alert> : null}
         <Field label="Name" required><Input required value={name} onChange={(e) => setName(e.target.value)} /></Field>
@@ -136,6 +136,7 @@ function AllowlistModal({ allowlist, onClose, onSaved }: { allowlist: Allowlist 
         <Field label="Description"><Input value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
         <label className="flex items-center gap-2 text-xs text-zinc-300"><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} className="accent-amber-400" /> Allowlist enabled</label>
         <Field label="Entries" required><Textarea rows={8} className="font-mono text-xs" required value={entries} onChange={(e) => setEntries(e.target.value)} placeholder="203.0.113.0/24" /></Field>
+        <p className="text-[11px] leading-relaxed text-amber-300/80">An enabled allowlist that excludes your current user or client IP will block your next request. Include your own account or address when creating a restrictive list.</p>
         <div className="flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" disabled={mutation.isPending}>{mutation.isPending ? <Loader2 className="animate-spin" /> : <Plus />} Save allowlist</Button></div>
       </form>
     </Modal>

@@ -77,5 +77,6 @@ func (s *Store) CleanupRetention(ctx context.Context) (RetentionResult, error) {
 	}
 	_, _ = s.pool.Exec(ctx, `DELETE FROM oidc_states WHERE expires_at < now() - interval '1 day'`)
 	_, _ = s.pool.Exec(ctx, `DELETE FROM mfa_challenges WHERE expires_at < now() - interval '1 day' OR consumed_at < now() - interval '1 day'`)
+	_, _ = s.pool.Exec(ctx, `DELETE FROM api_key_rate_windows WHERE window_start < now() - interval '1 hour'`)
 	return result, nil
 }

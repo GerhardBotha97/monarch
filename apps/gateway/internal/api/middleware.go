@@ -50,6 +50,7 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 			}
 			identity, key, err := s.apiKeys.Authenticate(r.Context(), token, httpx.ClientIPFrom(r.Context()))
 			if err != nil {
+				s.auditAPIKeyFailure(r, err)
 				httpx.WriteError(w, r, err)
 				return
 			}
@@ -64,6 +65,16 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 			}
 			if !allowed {
 				s.auditPolicyDenial(r, identity, "client_ip_allowlist", key.ID)
+				httpx.WriteError(w, r, model.ErrForbidden)
+				return
+			}
+			userAllowed, err := s.store.UserAllowed(r.Context(), s.auth.Workspace().ID, identity.User.ID, identity.User.Email)
+			if err != nil {
+				httpx.WriteProblem(w, r, http.StatusInternalServerError, "urn:monarch:errors:internal", "Internal error", "Policy evaluation failed.")
+				return
+			}
+			if !userAllowed {
+				s.auditPolicyDenial(r, identity, "user_allowlist", key.ID)
 				httpx.WriteError(w, r, model.ErrForbidden)
 				return
 			}
@@ -99,6 +110,16 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 		}
 		if !allowed {
 			s.auditPolicyDenial(r, identity, "client_ip_allowlist", "")
+			httpx.WriteError(w, r, model.ErrForbidden)
+			return
+		}
+		userAllowed, err := s.store.UserAllowed(r.Context(), s.auth.Workspace().ID, identity.User.ID, identity.User.Email)
+		if err != nil {
+			httpx.WriteProblem(w, r, http.StatusInternalServerError, "urn:monarch:errors:internal", "Internal error", "Policy evaluation failed.")
+			return
+		}
+		if !userAllowed {
+			s.auditPolicyDenial(r, identity, "user_allowlist", "")
 			httpx.WriteError(w, r, model.ErrForbidden)
 			return
 		}
@@ -280,6 +301,34 @@ func (s *Server) auditPolicyDenial(r *http.Request, identity model.Identity, rul
 	})
 	if s.metrics != nil {
 		s.metrics.PolicyDenials.Inc()
+	}
+}
+
+func (s *Server) auditAPIKeyFailure(r *http.Request, err error) {
+	reason := "invalid_credentials"
+	switch {
+	case errors.Is(err, model.ErrForbidden):
+		reason = "ip_not_allowed"
+	case errors.Is(err, model.ErrRateLimited):
+		reason = "rate_limited"
+	}
+	metadata, _ := json.Marshal(map[string]string{
+		"reason": reason,
+		"path":   r.URL.Path,
+		"method": r.Method,
+	})
+	if writeErr := s.store.WriteAudit(r.Context(), model.AuditEvent{
+		WorkspaceID:  s.auth.Workspace().ID,
+		ActorType:    "anonymous",
+		Action:       "auth.api_key_failed",
+		ResourceType: "api_key",
+		ResourceID:   stringPointer(r.URL.Path),
+		Outcome:      "failure",
+		RequestID:    stringPointer(httpx.RequestIDFrom(r.Context())),
+		IPAddress:    stringPointer(httpx.ClientIPFrom(r.Context())),
+		Metadata:     metadata,
+	}); writeErr != nil {
+		s.logger.Error("failed to write api key authentication failure", "error", writeErr)
 	}
 }
 

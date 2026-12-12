@@ -182,6 +182,7 @@ type Artifact struct {
 	SizeBytes      int64           `json:"size_bytes"`
 	SHA256         string          `json:"sha256"`
 	Content        json.RawMessage `json:"content,omitempty"`
+	ContentBytes   []byte          `json:"-"`
 	Metadata       json.RawMessage `json:"metadata"`
 	IdempotencyKey *string         `json:"idempotency_key"`
 	CreatedBy      *string         `json:"created_by"`

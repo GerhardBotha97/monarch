@@ -45,6 +45,7 @@ func (s *Server) importLabFindings(ctx context.Context, actor model.Actor, labRu
 	if err != nil || len(findings) == 0 {
 		return model.Artifact{}, fmt.Errorf("the Strix run has not produced vulnerabilities.json yet")
 	}
+	findings = normalizeFindingsPayload(findings)
 	status, err := s.lab.Get(ctx, labRunID)
 	if err != nil {
 		return model.Artifact{}, err
@@ -223,6 +224,7 @@ func (s *Server) importLabArtexFindings(ctx context.Context, actor model.Actor, 
 	if err != nil || len(findings) == 0 {
 		return model.Artifact{}, fmt.Errorf("the Artex task has no findings yet")
 	}
+	findings = normalizeFindingsPayload(findings)
 	task, err := s.lab.GetArtex(ctx, taskID)
 	if err != nil {
 		return model.Artifact{}, err
@@ -404,4 +406,16 @@ func (s *Server) RunLabSync(ctx context.Context) {
 			s.SyncArtexRuns(ctx)
 		}
 	}
+}
+
+// normalizeFindingsPayload accepts either a bare findings array or a wrapper
+// object with a findings key. The common report validator expects an array.
+func normalizeFindingsPayload(raw json.RawMessage) json.RawMessage {
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err == nil {
+		if findings, ok := object["findings"]; ok {
+			return findings
+		}
+	}
+	return raw
 }

@@ -12,4 +12,5 @@ var (
 	ErrInvalidCode       = errors.New("authenticator code is invalid")
 	ErrInvalidTransition = errors.New("invalid state transition")
 	ErrRateLimited       = errors.New("rate limited")
+	ErrLeaseLost         = errors.New("job lease lost")
 )

@@ -33,7 +33,7 @@ profile runs Strix and Artex only against the fixed local OWASP Juice Shop fixtu
 | API key rotation, revocation, expiry, CIDR and rate limits | ✅ |
 | Declarative registry: Strix, Artex, Decepticon manifests | ✅ |
 | Tool enable/disable/archive and version history | ✅ |
-| Allowlists (client IP, tool), engagements, versioned policies | ✅ |
+| Allowlists (client IP, user, tool), engagements, versioned policy records | ✅ |
 | Offline simulation queue, worker leases, heartbeat, cancellation, retries | ✅ |
 | Persisted run logs, state timeline, SSE live logs | ✅ |
 | Report import, validation, idempotency, export and retention | ✅ |
@@ -289,11 +289,10 @@ lifecycle changes and version registrations are audited in the same transaction.
   `synthetic-assessment`. No free-form target address, command or external network path is accepted.
 - **Worker** claims jobs from PostgreSQL, renews a 60-second lease, emits logs/events, produces a
   synthetic artifact and handles cancellation between steps.
-- **Reports** require an enabled tool, matching schema, optional approved engagement, size limits,
-  optional `Idempotency-Key`, and are stored with SHA-256 checksums. Export returns the original JSON.
-- **Allowlists** restrict client IPs and report-import tools when enabled. **Engagements** record
-  authorization evidence and validity. **Policies** are versioned JSON documents; every edit creates
-  a new immutable version.
+- **Reports** require an enabled tool, a validated report envelope matching the tool's declared schema version, optional approved engagement, size limits, optional `Idempotency-Key`, and are stored with SHA-256 over the submitted bytes. Export returns those original bytes.
+- **Allowlists** restrict client IPs, users and report-import tools when enabled. **Engagements** record
+  authorization evidence and validity. **Policies** are versioned governance records; every edit
+  creates a new immutable version, but policy documents are not evaluated by the gateway.
 - **API keys** use `mnk_live_<key_id>_<secret>`, are shown once, HMAC-hashed with a server pepper, and
   support scopes, expiry, rotation, revocation, CIDR restrictions and per-key rate limits. They are
   limited to read/import scopes and cannot invoke simulations.
@@ -409,6 +408,7 @@ generation drift checks, web builds, container builds and the Compose E2E suite.
 ## Documentation and community
 
 - [Architecture](docs/architecture/platform.md) — implemented architecture and boundaries.
+- [Security model](docs/security-model.md) — enforced controls, recorded records and remaining boundaries.
 - [Deployment](DEPLOYMENT.md) — self-hosting with Compose or Kubernetes.
 - [ADR: full platform](docs/adr/0002-full-platform.md) — design decisions.
 - [Operations runbook](docs/operations/runbook.md) — bootstrap, secret rotation, retention and recovery.

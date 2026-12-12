@@ -16,8 +16,9 @@ without introducing external offensive execution.
    PostgreSQL remains the only stateful dependency and also provides the job queue.
 2. **Scope API keys explicitly.** Keys are limited to read/import operations and never grant runs
    creation, settings, user administration or tool lifecycle changes.
-3. **Evaluate governance centrally.** Client-IP and tool allowlists, engagements and versioned
-   policies are enforced by the gateway; every change is audited.
+3. **Evaluate governance centrally.** Client-IP, user and tool allowlists, engagements and typed
+   authorization checks are enforced by the gateway; versioned policy documents are governance
+   records, not executable rules. Every change is audited.
 4. **Simulations are fixtures only.** The worker accepts predefined definitions, never raw commands
    or targets. Execution logs are bounded and persisted.
 5. **SSE for live output.** Server-to-browser log delivery uses SSE with replay from PostgreSQL;
