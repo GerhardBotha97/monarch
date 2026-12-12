@@ -21,15 +21,16 @@ import (
 	"github.com/monarch-security/monarch/apps/gateway/internal/model"
 )
 
+const loginRateLimit = 5
+
 type Service struct {
-	store        *database.Store
-	cfg          config.Config
-	workspace    model.Workspace
-	logger       *slog.Logger
-	loginLimiter *Limiter
-	dummyHash    string
-	mfa          *mfa.Service
-	now          func() time.Time
+	store     *database.Store
+	cfg       config.Config
+	workspace model.Workspace
+	logger    *slog.Logger
+	dummyHash string
+	mfa       *mfa.Service
+	now       func() time.Time
 }
 
 func NewService(store *database.Store, cfg config.Config, workspace model.Workspace, logger *slog.Logger, mfaService *mfa.Service) (*Service, error) {
@@ -38,14 +39,13 @@ func NewService(store *database.Store, cfg config.Config, workspace model.Worksp
 		return nil, fmt.Errorf("prepare authentication timing hash: %w", err)
 	}
 	return &Service{
-		store:        store,
-		cfg:          cfg,
-		workspace:    workspace,
-		logger:       logger,
-		loginLimiter: NewLimiter(5, time.Minute),
-		dummyHash:    dummyHash,
-		mfa:          mfaService,
-		now:          time.Now,
+		store:     store,
+		cfg:       cfg,
+		workspace: workspace,
+		logger:    logger,
+		dummyHash: dummyHash,
+		mfa:       mfaService,
+		now:       time.Now,
 	}, nil
 }
 
@@ -62,6 +62,7 @@ func (s *Service) Workspace() model.Workspace {
 }
 
 func (s *Service) Bootstrap(ctx context.Context) (bool, error) {
+	ctx = database.WithWorkspace(ctx, s.workspace.ID)
 	count, err := s.store.CountUsers(ctx)
 	if err != nil {
 		return false, err
@@ -98,11 +99,15 @@ func (s *Service) Login(ctx context.Context, email, password string, meta model.
 		return LoginResult{}, model.ErrUnauthorized
 	}
 
-	if ok, _ := s.loginLimiter.Allow("ip:" + meta.IP); !ok {
+	if ok, err := s.loginAllowed(ctx, "ip", meta.IP); err != nil {
+		return LoginResult{}, err
+	} else if !ok {
 		s.auditLoginFailure(ctx, email, meta, "rate_limited")
 		return LoginResult{}, model.ErrRateLimited
 	}
-	if ok, _ := s.loginLimiter.Allow("email:" + email); !ok {
+	if ok, err := s.loginAllowed(ctx, "email", email); err != nil {
+		return LoginResult{}, err
+	} else if !ok {
 		s.auditLoginFailure(ctx, email, meta, "rate_limited")
 		return LoginResult{}, model.ErrRateLimited
 	}
@@ -134,7 +139,6 @@ func (s *Service) Login(ctx context.Context, email, password string, meta model.
 		return LoginResult{}, model.ErrUnauthorized
 	}
 
-	s.loginLimiter.Reset("password:" + user.ID)
 	if user.MFAEnabled {
 		challenge, _, err := newSessionToken()
 		if err != nil {
@@ -159,7 +163,9 @@ func (s *Service) VerifyMFA(ctx context.Context, challengeToken, code string, me
 	if err != nil {
 		return LoginResult{}, err
 	}
-	if ok, _ := s.loginLimiter.Allow("mfa:" + userID); !ok {
+	if ok, err := s.loginAllowed(ctx, "mfa", userID); err != nil {
+		return LoginResult{}, err
+	} else if !ok {
 		s.auditLoginFailure(ctx, "", meta, "mfa_rate_limited")
 		return LoginResult{}, model.ErrRateLimited
 	}
@@ -181,7 +187,7 @@ func (s *Service) VerifyMFA(ctx context.Context, challengeToken, code string, me
 	if _, err := s.store.ConsumeMFAChallenge(ctx, hashToken(challengeToken)); err != nil {
 		return LoginResult{}, err
 	}
-	s.loginLimiter.Reset("mfa:" + userID)
+	s.resetLoginRate(ctx, "mfa", userID)
 	return s.issueSession(ctx, user, meta, "mfa")
 }
 
@@ -228,8 +234,8 @@ func (s *Service) issueSession(ctx context.Context, user model.User, meta model.
 	if err := s.store.UpdateLastLogin(ctx, user.ID); err != nil {
 		s.logger.Warn("failed to update last login", "user_id", user.ID, "error", err)
 	}
-	s.loginLimiter.Reset("ip:" + meta.IP)
-	s.loginLimiter.Reset("email:" + user.Email)
+	s.resetLoginRate(ctx, "ip", meta.IP)
+	s.resetLoginRate(ctx, "email", user.Email)
 
 	identity, err := s.store.Identity(ctx, user.ID)
 	if err != nil {
@@ -310,7 +316,9 @@ func (s *Service) ListSessions(ctx context.Context, userID string) ([]model.Sess
 }
 
 func (s *Service) ChangePassword(ctx context.Context, identity model.Identity, session model.Session, currentPassword, newPassword string, meta model.RequestMeta) error {
-	if ok, _ := s.loginLimiter.Allow("password:" + identity.User.ID); !ok {
+	if ok, err := s.loginAllowed(ctx, "password", identity.User.ID); err != nil {
+		return err
+	} else if !ok {
 		s.auditPasswordChange(ctx, identity, meta, "rate_limited")
 		return model.ErrRateLimited
 	}
@@ -351,9 +359,19 @@ func (s *Service) ChangePassword(ctx context.Context, identity model.Identity, s
 	if err := s.store.UpdatePassword(ctx, identity.User.ID, session.ID, hash, event); err != nil {
 		return err
 	}
-	s.loginLimiter.Reset("password:" + identity.User.ID)
+	s.resetLoginRate(ctx, "password", identity.User.ID)
 	s.logger.Info("password changed", "user_id", identity.User.ID, "request_id", meta.RequestID)
 	return nil
+}
+
+func (s *Service) loginAllowed(ctx context.Context, scope, key string) (bool, error) {
+	return s.store.AllowLoginRate(ctx, s.workspace.ID, scope, key, loginRateLimit)
+}
+
+func (s *Service) resetLoginRate(ctx context.Context, scope, key string) {
+	if err := s.store.ResetLoginRate(ctx, s.workspace.ID, scope, key); err != nil {
+		s.logger.Warn("failed to reset login rate window", "scope", scope, "error", err)
+	}
 }
 
 func (s *Service) auditPasswordChange(ctx context.Context, identity model.Identity, meta model.RequestMeta, reason string) {

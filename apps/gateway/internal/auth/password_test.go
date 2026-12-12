@@ -3,7 +3,6 @@ package auth
 import (
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestHashAndVerifyPassword(t *testing.T) {
@@ -56,21 +55,5 @@ func TestVerifyPasswordRejectsMalformedHash(t *testing.T) {
 		if _, err := VerifyPassword(candidate, "whatever"); err == nil {
 			t.Fatalf("expected %q to be rejected", candidate)
 		}
-	}
-}
-
-func TestLimiter(t *testing.T) {
-	limiter := NewLimiter(2, time.Minute)
-	if allowed, _ := limiter.Allow("key"); !allowed {
-		t.Fatal("first request should be allowed")
-	}
-	if allowed, _ := limiter.Allow("key"); !allowed {
-		t.Fatal("second request should be allowed")
-	}
-	if allowed, retry := limiter.Allow("key"); allowed || retry <= 0 {
-		t.Fatal("third request should be limited with a retry duration")
-	}
-	if allowed, _ := limiter.Allow("other"); !allowed {
-		t.Fatal("a different key should not be limited")
 	}
 }

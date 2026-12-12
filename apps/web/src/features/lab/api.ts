@@ -1,8 +1,20 @@
 import { request } from "../../lib/api/types";
-import type { ArtexAdvancedOptions, Artifact, LabArtexRun, LabFindingsSummary, LabLLMConfig, LabRun, LabStatus, StrixAdvancedOptions } from "../../lib/api/types";
+import type { ArtexAdvancedOptions, Artifact, LabArtexRun, LabFindingsSummary, LabLLMConfig, LabRun, LabStatus, LabTarget, StrixAdvancedOptions } from "../../lib/api/types";
 
 export async function labStatus(): Promise<LabStatus> {
   return request("/api/v1/lab/status");
+}
+
+export async function listLabTargets(): Promise<{ targets: LabTarget[] }> {
+  return request("/api/v1/lab/targets");
+}
+
+export async function createLabTarget(input: { url: string; label: string }): Promise<LabTarget> {
+  return request("/api/v1/lab/targets", { method: "POST", body: JSON.stringify(input) });
+}
+
+export async function deleteLabTarget(id: string): Promise<void> {
+  return request(`/api/v1/lab/targets/${id}`, { method: "DELETE" });
 }
 
 export async function labFindingsSummary(): Promise<LabFindingsSummary> {

@@ -33,6 +33,7 @@ services:
     command: ["up"]
     environment:
       MONARCH_DATABASE_URL: postgres://${POSTGRES_USER:-monarch}:${POSTGRES_PASSWORD:-monarch}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
+      MONARCH_RUNTIME_PASSWORD: ${MONARCH_RUNTIME_PASSWORD:-monarch-runtime-development-password}
       MIGRATIONS_DIR: /migrations
     depends_on:
       db:
@@ -59,7 +60,7 @@ services:
       MONARCH_HTTP_PORT: "8080"
       MONARCH_PUBLIC_ORIGIN: ${MONARCH_PROXY_ORIGIN:-http://localhost:${MONARCH_PROXY_PORT:-8088}}
       MONARCH_LOG_LEVEL: ${MONARCH_LOG_LEVEL:-info}
-      MONARCH_DATABASE_URL: postgres://${POSTGRES_USER:-monarch}:${POSTGRES_PASSWORD:-monarch}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
+      MONARCH_RUNTIME_DATABASE_URL: postgres://monarch_runtime:${MONARCH_RUNTIME_PASSWORD:-monarch-runtime-development-password}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
       MONARCH_MANIFESTS_DIR: /manifests
       MONARCH_BOOTSTRAP_ADMIN_EMAIL: ${MONARCH_BOOTSTRAP_ADMIN_EMAIL:-admin@monarch.local}
       MONARCH_BOOTSTRAP_ADMIN_PASSWORD: ${MONARCH_BOOTSTRAP_ADMIN_PASSWORD:-monarch-dev-password-change-me}
@@ -71,6 +72,8 @@ services:
       MONARCH_ENCRYPTION_KEY: ${MONARCH_ENCRYPTION_KEY:-}
       MONARCH_REQUIRE_ADMIN_MFA: ${MONARCH_REQUIRE_ADMIN_MFA:-false}
       MONARCH_MAX_REPORT_SIZE_MB: ${MONARCH_MAX_REPORT_SIZE_MB:-25}
+      MONARCH_REPORT_SIGNING_SECRET: ${MONARCH_REPORT_SIGNING_SECRET:-}
+      MONARCH_REPORT_SIGNATURE_REQUIRED: ${MONARCH_REPORT_SIGNATURE_REQUIRED:-false}
       MONARCH_OIDC_ISSUER: ${MONARCH_OIDC_ISSUER:-}
       MONARCH_OIDC_CLIENT_ID: ${MONARCH_OIDC_CLIENT_ID:-}
       MONARCH_OIDC_CLIENT_SECRET: ${MONARCH_OIDC_CLIENT_SECRET:-}
@@ -88,6 +91,7 @@ services:
       MONARCH_LAB_CONTROLLER_TOKEN: ${MONARCH_LAB_CONTROLLER_TOKEN:-monarch-lab-development-token}
       MONARCH_LAB_JUICE_SHOP_URL: ${MONARCH_LAB_JUICE_SHOP_URL:-http://localhost:3001}
       MONARCH_LAB_ARTEX_URL: ${MONARCH_LAB_ARTEX_URL:-http://localhost:8787}
+      MONARCH_LAB_ALLOWED_TARGETS: ${MONARCH_LAB_ALLOWED_TARGETS:-http://juice-shop:3000}
     depends_on:
       db:
         condition: service_healthy
@@ -121,7 +125,7 @@ services:
     environment:
       MONARCH_ENV: ${MONARCH_ENV:-development}
       TZ: UTC
-      MONARCH_DATABASE_URL: postgres://${POSTGRES_USER:-monarch}:${POSTGRES_PASSWORD:-monarch}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
+      MONARCH_RUNTIME_DATABASE_URL: postgres://monarch_runtime:${MONARCH_RUNTIME_PASSWORD:-monarch-runtime-development-password}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
       MONARCH_LOG_LEVEL: ${MONARCH_LOG_LEVEL:-info}
       MONARCH_WORKER_NAME: ${MONARCH_WORKER_NAME:-monarch-worker-1}
       MONARCH_WORKER_CONCURRENCY: ${MONARCH_WORKER_CONCURRENCY:-4}
@@ -213,7 +217,8 @@ services:
       LAB_NETWORK: monarch-lab
       LAB_STRIX_RUNS_VOLUME: monarch-lab-strix-runs
       LAB_STRIX_RUNS_DIR: /runs
-      LAB_TARGET: http://juice-shop:3000
+      LAB_TARGET: ${LAB_TARGET:-http://juice-shop:3000}
+      LAB_ALLOWED_TARGETS: ${MONARCH_LAB_ALLOWED_TARGETS:-http://juice-shop:3000}
       LAB_ARTEX_URL: http://artex:8787
       STRIX_LLM: ${STRIX_LLM:-openai/deepseek-v4.1-flash}
       LLM_API_KEY: ${LLM_API_KEY:-}

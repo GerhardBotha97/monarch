@@ -22,7 +22,24 @@ if [[ -f .env ]]; then
   [[ -n "$db_line" ]] && DB="${db_line#*=}"
 fi
 
+# Cluster roles are not included in a pg_dump archive, so recreate the non-owner
+# RLS role before restoring grants and policies that reference it.
+docker compose exec -T db psql -U "$USER" -d postgres -v ON_ERROR_STOP=1 <<'SQL'
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'monarch_runtime') THEN
+        CREATE ROLE monarch_runtime NOLOGIN;
+    END IF;
+END
+$$;
+GRANT monarch_runtime TO CURRENT_USER;
+SQL
+
 docker compose exec -T db dropdb -U "$USER" --if-exists "$DB"
 docker compose exec -T db createdb -U "$USER" "$DB"
 docker compose exec -T db pg_restore -U "$USER" -d "$DB" < "$DUMP"
+
+# Re-apply migrations and the runtime-role password after the data restore.
+docker compose run --rm migrate
+
 echo "Restore complete. Start gateway/worker/proxy and verify /readyz, login, registry, runs, reports and audit."

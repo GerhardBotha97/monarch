@@ -901,7 +901,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import a normalized JSON assessment report */
+        /**
+         * Import a normalized, optionally signed JSON assessment report
+         * @description The content object follows contracts/report-envelope.schema.json. When MONARCH_REPORT_SIGNING_SECRET is configured, X-Monarch-Signature must be HMAC-SHA256(secret, X-Monarch-Timestamp + "." + raw body). Signature is mandatory for API-key imports when MONARCH_REPORT_SIGNATURE_REQUIRED is true; browser-session imports are unaffected.
+         */
         post: operations["importReport"];
         delete?: never;
         options?: never;
@@ -1056,6 +1059,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lab/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the runtime lab target allowlist */
+        get: operations["listLabTargets"];
+        put?: never;
+        /** Add a lab target at runtime */
+        post: operations["createLabTarget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lab/targets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a lab target */
+        delete: operations["deleteLabTarget"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lab/strix/runs": {
         parameters: {
             query?: never;
@@ -1066,7 +1106,7 @@ export interface paths {
         /** List Strix lab runs */
         get: operations["listLabStrixRuns"];
         put?: never;
-        /** Start a predefined Strix scan against the fixed Juice Shop target */
+        /** Start a Strix scan against an approved lab target */
         post: operations["startLabStrixRun"];
         delete?: never;
         options?: never;
@@ -1196,7 +1236,7 @@ export interface paths {
         /** List Artex lab tasks */
         get: operations["listLabArtexRuns"];
         put?: never;
-        /** Queue an Artex task against the fixed Juice Shop target */
+        /** Queue an Artex task against an approved lab target */
         post: operations["startLabArtexRun"];
         delete?: never;
         options?: never;
@@ -1811,6 +1851,7 @@ export interface components {
             controller?: boolean;
             juice_shop_url?: string;
             artex_url?: string;
+            allowed_targets?: string[];
             error?: string;
             llm?: components["schemas"]["LabLLMConfig"];
             controller_status?: {
@@ -1825,6 +1866,21 @@ export interface components {
             base_url?: string;
             api_key_hint?: string;
             updated_at?: string;
+        };
+        LabTarget: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            workspace_id: string;
+            url: string;
+            label: string;
+            enabled: boolean;
+            /** Format: uuid */
+            created_by?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
         };
         LabStrixRun: {
             id: string;
@@ -3302,11 +3358,30 @@ export interface operations {
             query?: never;
             header?: {
                 "Idempotency-Key"?: string;
+                "X-Monarch-Timestamp"?: string;
+                "X-Monarch-Signature"?: string;
             };
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": {
+                    tool_id: string;
+                    /** Format: uuid */
+                    engagement_id?: string | null;
+                    report_schema_version?: string;
+                    tool_version?: string;
+                    title?: string;
+                    content: {
+                        [key: string]: unknown;
+                    };
+                    metadata?: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
         responses: {
             /** @description Imported report */
             201: {
@@ -3317,6 +3392,7 @@ export interface operations {
                     "application/json": components["schemas"]["Artifact"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
             409: components["responses"]["Conflict"];
             /** @description Report exceeds configured size limit */
             413: {
@@ -3571,6 +3647,79 @@ export interface operations {
             };
         };
     };
+    listLabTargets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Targets */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        targets?: components["schemas"]["LabTarget"][];
+                    };
+                };
+            };
+        };
+    };
+    createLabTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Absolute http(s) URL without credentials, query or fragment. */
+                    url: string;
+                    label?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Target added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabTarget"];
+                };
+            };
+            409: components["responses"]["Conflict"];
+            422: components["responses"]["Validation"];
+        };
+    };
+    deleteLabTarget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Target removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
     listLabStrixRuns: {
         parameters: {
             query?: never;
@@ -3603,6 +3752,8 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
+                    /** @description Must match MONARCH_LAB_ALLOWED_TARGETS; empty selects the default. */
+                    target?: string;
                     /** @enum {string} */
                     mode?: "quick" | "standard" | "deep";
                     max_turns?: number;
@@ -3790,6 +3941,8 @@ export interface operations {
         requestBody?: {
             content: {
                 "application/json": {
+                    /** @description Must match MONARCH_LAB_ALLOWED_TARGETS; empty selects the default. */
+                    target?: string;
                     timeout_seconds?: number;
                     turbo?: boolean;
                     coverage_enabled?: boolean;

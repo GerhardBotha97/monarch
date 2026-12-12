@@ -1032,15 +1032,39 @@ paths:
     post:
       tags: [Reports]
       operationId: importReport
-      summary: Import a normalized JSON assessment report
+      summary: Import a normalized, optionally signed JSON assessment report
+      description: >-
+        The content object follows contracts/report-envelope.schema.json. When
+        MONARCH_REPORT_SIGNING_SECRET is configured, X-Monarch-Signature must be
+        HMAC-SHA256(secret, X-Monarch-Timestamp + "." + raw body). Signature is
+        mandatory for API-key imports when MONARCH_REPORT_SIGNATURE_REQUIRED is
+        true; browser-session imports are unaffected.
       parameters:
         - { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 128 } }
+        - { name: X-Monarch-Timestamp, in: header, schema: { type: string } }
+        - { name: X-Monarch-Signature, in: header, schema: { type: string, example: "sha256=…" } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tool_id, content]
+              properties:
+                tool_id: { type: string }
+                engagement_id: { type: [string, "null"], format: uuid }
+                report_schema_version: { type: string }
+                tool_version: { type: string }
+                title: { type: string, maxLength: 200 }
+                content: { type: object, additionalProperties: true }
+                metadata: { type: object, additionalProperties: true }
       responses:
         "201":
           description: Imported report
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Artifact" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { description: Report exceeds configured size limit }
         "422": { $ref: "#/components/responses/Validation" }
@@ -1198,6 +1222,56 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LabStatus" }
 
+  /api/v1/lab/targets:
+    get:
+      tags: [Lab]
+      operationId: listLabTargets
+      summary: List the runtime lab target allowlist
+      responses:
+        "200":
+          description: Targets
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  targets:
+                    type: array
+                    items: { $ref: "#/components/schemas/LabTarget" }
+    post:
+      tags: [Lab]
+      operationId: createLabTarget
+      summary: Add a lab target at runtime
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url: { type: string, description: "Absolute http(s) URL without credentials, query or fragment." }
+                label: { type: string, maxLength: 120 }
+      responses:
+        "201":
+          description: Target added
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabTarget" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/Validation" }
+
+  /api/v1/lab/targets/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Lab]
+      operationId: deleteLabTarget
+      summary: Remove a lab target
+      responses:
+        "204": { description: Target removed }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/v1/lab/strix/runs:
     get:
       tags: [Lab]
@@ -1217,13 +1291,14 @@ paths:
     post:
       tags: [Lab]
       operationId: startLabStrixRun
-      summary: Start a predefined Strix scan against the fixed Juice Shop target
+      summary: Start a Strix scan against an approved lab target
       requestBody:
         content:
           application/json:
             schema:
               type: object
               properties:
+                target: { type: string, description: "Must match MONARCH_LAB_ALLOWED_TARGETS; empty selects the default." }
                 mode: { type: string, enum: [quick, standard, deep] }
                 max_turns: { type: integer, minimum: 1, maximum: 1000 }
                 max_budget: { type: number, minimum: 0, maximum: 1000 }
@@ -1343,13 +1418,14 @@ paths:
     post:
       tags: [Lab]
       operationId: startLabArtexRun
-      summary: Queue an Artex task against the fixed Juice Shop target
+      summary: Queue an Artex task against an approved lab target
       requestBody:
         content:
           application/json:
             schema:
               type: object
               properties:
+                target: { type: string, description: "Must match MONARCH_LAB_ALLOWED_TARGETS; empty selects the default." }
                 timeout_seconds: { type: integer, minimum: 60, maximum: 3600 }
                 turbo: { type: boolean }
                 coverage_enabled: { type: boolean }
@@ -2311,6 +2387,9 @@ components:
         controller: { type: boolean }
         juice_shop_url: { type: string }
         artex_url: { type: string }
+        allowed_targets:
+          type: array
+          items: { type: string }
         error: { type: string }
         llm: { $ref: "#/components/schemas/LabLLMConfig" }
         controller_status:
@@ -2327,6 +2406,19 @@ components:
         base_url: { type: string }
         api_key_hint: { type: string }
         updated_at: { type: string }
+
+    LabTarget:
+      type: object
+      required: [id, workspace_id, url, label, enabled, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        url: { type: string }
+        label: { type: string }
+        enabled: { type: boolean }
+        created_by: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
 
     LabStrixRun:
       type: object

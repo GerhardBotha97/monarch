@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -50,7 +51,12 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := database.Open(ctx, cfg.DatabaseURL)
+	dsn, runtimeRole := cfg.DatabaseURL, database.RuntimeRole
+	if cfg.RuntimeDatabaseURL != "" {
+		// A dedicated runtime login is already non-owner; no SET ROLE needed.
+		dsn, runtimeRole = cfg.RuntimeDatabaseURL, ""
+	}
+	pool, err := database.OpenRuntime(ctx, dsn, runtimeRole)
 	if err != nil {
 		return err
 	}
@@ -94,10 +100,26 @@ func run() error {
 		return err
 	}
 
+	var seedTargets []string
+	if len(cfg.LabAllowedTargets) > 0 {
+		policy, err := lab.NewTargetPolicy(cfg.LabAllowedTargets)
+		if err != nil {
+			return fmt.Errorf("lab target allowlist: %w", err)
+		}
+		seedTargets = policy.Targets()
+	}
+	seeded, err := store.SeedLabTargets(database.WithWorkspace(ctx, workspace.ID), workspace.ID, seedTargets, model.Actor{Type: "system"})
+	if err != nil {
+		return err
+	}
+	if seeded > 0 {
+		logger.Info("lab targets seeded from environment", "count", seeded)
+	}
+
 	apiServer := api.New(cfg, store, authService, mfaService, oidcService, apiKeyService, notifyService, metricsService, labClient, secretBox, logger)
 	router := apiServer.Router()
 	if cfg.LabEnabled {
-		go apiServer.RunLabSync(ctx)
+		go apiServer.RunLabSync(database.WithWorkspace(ctx, workspace.ID))
 	}
 	shutdownTelemetry, err := telemetry.Setup(ctx, cfg, logger)
 	if err != nil {
@@ -146,6 +168,7 @@ func run() error {
 }
 
 func loadManifests(ctx context.Context, store *database.Store, workspaceID, dir string, logger *slog.Logger) error {
+	ctx = database.WithWorkspace(ctx, workspaceID)
 	manifests, err := registry.LoadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

@@ -1,0 +1,94 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/GerhardBotha97/monarch/contracts/report-envelope.schema.json",
+  "title": "Monarch normalized report envelope",
+  "description": "Portable assessment envelope accepted by POST /api/v1/reports/import. Tool-specific fields belong in finding.metadata or envelope.metadata.",
+  "type": "object",
+  "required": ["schema_version", "tool", "findings"],
+  "properties": {
+    "schema_version": {
+      "const": "1.0",
+      "description": "Must match the report schema registered for the tool."
+    },
+    "tool": {
+      "type": "string",
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{1,62}[a-z0-9])$",
+      "description": "Registered tool slug, for example decepticon, strix or artex."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 timestamp produced by the adapter or tool."
+    },
+    "target": {
+      "type": "string",
+      "pattern": "^https?://",
+      "description": "Authorized assessment target. Do not include credentials."
+    },
+    "engagement_id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Optional approved engagement. The gateway rejects unapproved or expired engagements."
+    },
+    "tool_version": {
+      "type": "string",
+      "maxLength": 120
+    },
+    "summary": {
+      "type": "object",
+      "description": "Optional severity counts. The gateway does not trust these for authorization or metrics.",
+      "properties": {
+        "critical": { "type": "integer", "minimum": 0 },
+        "high": { "type": "integer", "minimum": 0 },
+        "medium": { "type": "integer", "minimum": 0 },
+        "low": { "type": "integer", "minimum": 0 },
+        "info": { "type": "integer", "minimum": 0 },
+        "informational": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": { "$ref": "#/$defs/finding" }
+    },
+    "metadata": {
+      "type": "object",
+      "description": "Free-form adapter metadata. Imported content is inert and never executed.",
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "required": ["severity", "title"],
+      "properties": {
+        "id": { "type": "string", "maxLength": 200 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "severity": {
+          "type": "string",
+          "enum": ["critical", "high", "medium", "low", "info", "informational"]
+        },
+        "description": { "type": "string", "maxLength": 20000 },
+        "cvss": { "type": "number", "minimum": 0, "maximum": 10 },
+        "cwe": { "type": "string", "pattern": "^CWE-[0-9]+$" },
+        "endpoint": { "type": "string", "maxLength": 2000 },
+        "method": { "type": "string", "maxLength": 16 },
+        "evidence": { "type": "string", "maxLength": 20000 },
+        "remediation": { "type": "string", "maxLength": 20000 },
+        "references": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 2000 }
+        },
+        "metadata": { "type": "object", "additionalProperties": true }
+      },
+      "additionalProperties": true
+    }
+  }
+}

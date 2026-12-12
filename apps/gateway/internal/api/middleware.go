@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/monarch-security/monarch/apps/gateway/internal/database"
 	"github.com/monarch-security/monarch/apps/gateway/internal/httpx"
 	"github.com/monarch-security/monarch/apps/gateway/internal/model"
 )
@@ -25,6 +26,16 @@ const (
 	principalKey contextKey = "principal_type"
 	apiKeyKey    contextKey = "api_key"
 )
+
+// workspaceContext supplies the tenant identifier consumed by the PostgreSQL
+// row-level security policies on every API request, including unauthenticated
+// login and OIDC callbacks.
+func (s *Server) workspaceContext(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := database.WithWorkspace(r.Context(), s.auth.Workspace().ID)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
 
 func identityFrom(ctx context.Context) (model.Identity, bool) {
 	value, ok := ctx.Value(identityKey).(model.Identity)

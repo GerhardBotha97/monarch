@@ -69,4 +69,17 @@ func TestValidateCreate(t *testing.T) {
 	}
 }
 
+func TestEffectivePermissionsFollowsOwnerRoles(t *testing.T) {
+	scopes := []string{"reports:read", "reports:import", "runs:read", "tools:read"}
+	effective := EffectivePermissions(scopes, []string{"reports:read", "runs:read"})
+	if strings.Join(effective, ",") != "reports:read,runs:read,tools:read" {
+		t.Fatalf("unexpected effective permissions: %v", effective)
+	}
+
+	none := EffectivePermissions(scopes, nil)
+	if strings.Join(none, ",") != "tools:read" {
+		t.Fatalf("expected only tools:read without owner permissions, got %v", none)
+	}
+}
+
 func ptr(value string) *string { return &value }

@@ -1,0 +1,24 @@
+[
+  {
+    "id": "LAB-001",
+    "title": "Broken object-level authorization on order lookup",
+    "severity": "high",
+    "endpoint": "GET /rest/basket/1",
+    "method": "GET",
+    "description": "A user can read another user's basket by changing the numeric identifier.",
+    "evidence": "Authenticated as user A and requested basket 2; the response contained user B's items.",
+    "cwe": "CWE-639",
+    "cvss": 7.1,
+    "remediation": "Authorize the basket against the authenticated user before returning data."
+  },
+  {
+    "id": "LAB-002",
+    "title": "Reflected cross-site scripting in search",
+    "severity": "medium",
+    "endpoint": "GET /rest/products/search?q=",
+    "method": "GET",
+    "description": "The q parameter is reflected without output encoding.",
+    "cwe": "CWE-79",
+    "cvss": 5.3
+  }
+]

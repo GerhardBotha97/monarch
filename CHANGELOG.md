@@ -13,6 +13,22 @@ All notable changes to Monarch are documented here. The format follows
   isolation.
 - Enforced user allowlists and IP/CIDR matching for client-IP allowlists.
 - PostgreSQL-backed fixed-window rate limiting for API keys, shared across gateway replicas.
+- PostgreSQL-backed login, MFA and password-change rate limiting, shared across gateway replicas.
+- Row-level security for every tenant table with a non-owner `monarch_runtime` role and a
+  per-connection workspace setting.
+- Lab target allowlist (`MONARCH_LAB_ALLOWED_TARGETS`) so Strix and Artex can assess approved
+  targets other than Juice Shop.
+- Runtime lab target management: PostgreSQL-backed targets with Lab UI/API add and remove, audited
+  and seeded from the environment on first start.
+- Normalized report envelope JSON Schema, HMAC signing for report imports, and a standard-library
+  Python reference adapter.
+- RLS, login-rate, report-signature and lab-target test coverage.
+
+### Changed
+
+- API-key authentication reloads the owner's current roles and permissions and intersects them with
+  the key's scopes on every request.
+- The lab engagement scope now describes the approved target allowlist instead of a fixed target.
 
 ### Changed
 
@@ -23,6 +39,9 @@ All notable changes to Monarch are documented here. The format follows
 
 ### Fixed
 
+- A user role downgrade now removes the affected permissions from existing user-owned API keys
+  immediately, without requiring rotation or revocation.
+- Disabling a non-administrator user is no longer blocked by the last-super-administrator guard.
 - Worker completion, failure and retry are fenced to the job attempt, lease owner and unexpired
   lease. The artifact, run state, completion event and audit row commit in one transaction, and a
   lost heartbeat cancels local work.

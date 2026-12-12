@@ -38,7 +38,7 @@ func NewService(store *database.Store, cfg config.Config, logger *slog.Logger) *
 
 func (s *Service) PublishAsync(workspaceID, event string, payload any) {
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(database.WithWorkspace(context.Background(), workspaceID), 20*time.Second)
 		defer cancel()
 		if err := s.Publish(ctx, workspaceID, event, payload); err != nil {
 			s.logger.Warn("notification dispatch failed", "event", event, "error", err)

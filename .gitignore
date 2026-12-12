@@ -21,6 +21,8 @@ apps/gateway/tmp/
 .idea/
 .vscode/
 *.log
+__pycache__/
+*.pyc
 
 # Test artifacts
 apps/web/test-results/

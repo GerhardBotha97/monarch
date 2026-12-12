@@ -75,7 +75,7 @@ func (s *Service) AuthCodeURL(ctx context.Context, redirectPath string) (string,
 	if err != nil {
 		return "", "", err
 	}
-	if err := s.store.CreateOIDCState(ctx, state, nonce, safeRedirect(redirectPath), time.Now().Add(10*time.Minute)); err != nil {
+	if err := s.store.CreateOIDCState(ctx, s.workspace.ID, state, nonce, safeRedirect(redirectPath), time.Now().Add(10*time.Minute)); err != nil {
 		return "", "", err
 	}
 	return s.oauth.AuthCodeURL(state, oidc.Nonce(nonce)), state, nil
@@ -90,7 +90,7 @@ func (s *Service) Exchange(ctx context.Context, code, state, cookieState string)
 	if state == "" || state != cookieState {
 		return model.User{}, "", model.ErrUnauthorized
 	}
-	nonce, redirectPath, err := s.store.ConsumeOIDCState(ctx, state)
+	nonce, redirectPath, err := s.store.ConsumeOIDCState(ctx, s.workspace.ID, state)
 	if err != nil {
 		return model.User{}, "", err
 	}

@@ -138,12 +138,22 @@ func (s *Store) UpdateUser(ctx context.Context, workspaceID, userID string, disp
 	}
 	if isActive != nil && *isActive != currentActive {
 		if !*isActive {
-			ok, err := hasOtherActiveSuperAdmin(ctx, tx, workspaceID, userID)
-			if err != nil {
+			var currentlySuperAdmin bool
+			if err := tx.QueryRow(ctx, `
+				SELECT EXISTS (
+					SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id
+					WHERE ur.user_id = $1::uuid AND r.key = 'super_admin'
+				)`, userID).Scan(&currentlySuperAdmin); err != nil {
 				return model.UserSummary{}, err
 			}
-			if !ok {
-				return model.UserSummary{}, fmt.Errorf("%w: cannot disable the last active super administrator", model.ErrInvalidTransition)
+			if currentlySuperAdmin {
+				ok, err := hasOtherActiveSuperAdmin(ctx, tx, workspaceID, userID)
+				if err != nil {
+					return model.UserSummary{}, err
+				}
+				if !ok {
+					return model.UserSummary{}, fmt.Errorf("%w: cannot disable the last active super administrator", model.ErrInvalidTransition)
+				}
 			}
 		}
 		if _, err := tx.Exec(ctx, `UPDATE users SET is_active = $2, updated_at = now() WHERE id = $1::uuid`, userID, *isActive); err != nil {
