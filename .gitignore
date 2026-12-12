@@ -1,0 +1,31 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Go
+apps/gateway/bin/
+apps/gateway/tmp/
+*.test
+*.out
+
+# Tooling
+.DS_Store
+.idea/
+.vscode/
+*.log
+
+# Test artifacts
+apps/web/test-results/
+apps/web/playwright-report/
+apps/web/.last-run.json
+
+# Local data
+deployment/data/
+backups/

@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monarch
+  labels:
+    app.kubernetes.io/name: monarch
+    pod-security.kubernetes.io/enforce: restricted

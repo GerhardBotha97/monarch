@@ -1,0 +1,29 @@
+:8088 {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy gateway:8080
+	}
+
+	handle /healthz {
+		reverse_proxy gateway:8080
+	}
+
+	handle /readyz {
+		reverse_proxy gateway:8080
+	}
+
+	handle {
+		reverse_proxy web:8080
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		Content-Security-Policy "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; img-src 'self' data:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self'; object-src 'none'"
+	}
+}

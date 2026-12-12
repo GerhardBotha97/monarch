@@ -1,0 +1,2317 @@
+openapi: 3.1.0
+info:
+  title: Monarch Gateway API
+  version: 0.1.0
+  description: >-
+    Management and governance API for the Monarch control plane. The Strix-only
+    MVP exposes authenticated administration of the declarative tool registry,
+    audit history and platform metrics. It does not expose arbitrary command
+    execution or external target instructions.
+servers:
+  - url: /
+security:
+  - cookieAuth: []
+  - apiKeyAuth: []
+tags:
+  - name: Authentication
+  - name: Tools
+  - name: Audit
+  - name: Metrics
+  - name: System
+
+paths:
+  /healthz:
+    get:
+      tags: [System]
+      operationId: health
+      security: []
+      summary: Liveness probe
+      responses:
+        "200":
+          description: Gateway process is alive
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /readyz:
+    get:
+      tags: [System]
+      operationId: ready
+      security: []
+      summary: Readiness probe
+      responses:
+        "200":
+          description: Gateway and database are ready
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+        "503":
+          description: Database is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadyResponse"
+
+  /api/v1/auth/login:
+    post:
+      tags: [Authentication]
+      operationId: login
+      security: []
+      summary: Authenticate with email and password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated session created, or an MFA challenge
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/IdentityResponse"
+                  - $ref: "#/components/schemas/MFAChallenge"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Validation"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Authentication]
+      operationId: logout
+      summary: Revoke the current session
+      responses:
+        "204":
+          description: Session revoked
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/auth/password:
+    post:
+      tags: [Authentication]
+      operationId: changePassword
+      summary: Change the current user's password
+      description: Revokes every other active session for the user in the same transaction.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "204":
+          description: Password changed and other sessions revoked
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Validation"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /api/v1/auth/me:
+    get:
+      tags: [Authentication]
+      operationId: me
+      summary: Current identity and session
+      responses:
+        "200":
+          description: Current identity
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/IdentityResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/auth/sessions:
+    get:
+      tags: [Authentication]
+      operationId: listSessions
+      summary: List active sessions for the current user
+      responses:
+        "200":
+          description: Active sessions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/auth/sessions/{id}:
+    delete:
+      tags: [Authentication]
+      operationId: revokeSession
+      summary: Revoke one of the current user's sessions
+      parameters:
+        - $ref: "#/components/parameters/SessionID"
+      responses:
+        "204":
+          description: Session revoked
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/tools:
+    get:
+      tags: [Tools]
+      operationId: listTools
+      summary: List registered tools
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            $ref: "#/components/schemas/AdminState"
+      responses:
+        "200":
+          description: Registered tools
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/Validation"
+
+  /api/v1/tools/{id}:
+    parameters:
+      - $ref: "#/components/parameters/ToolID"
+    get:
+      tags: [Tools]
+      operationId: getTool
+      summary: Get a tool by UUID or slug
+      responses:
+        "200":
+          description: Tool record
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tool"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Tools]
+      operationId: updateTool
+      summary: Update tool metadata
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateToolRequest"
+      responses:
+        "200":
+          description: Updated tool
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tool"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Validation"
+
+  /api/v1/tools/{id}/enable:
+    parameters:
+      - $ref: "#/components/parameters/ToolID"
+    post:
+      tags: [Tools]
+      operationId: enableTool
+      summary: Enable the tool's reporting integration
+      responses:
+        "200":
+          description: Enabled tool
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tool"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/tools/{id}/disable:
+    parameters:
+      - $ref: "#/components/parameters/ToolID"
+    post:
+      tags: [Tools]
+      operationId: disableTool
+      summary: Disable the tool's reporting integration
+      responses:
+        "200":
+          description: Disabled tool
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tool"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/tools/{id}/archive:
+    parameters:
+      - $ref: "#/components/parameters/ToolID"
+    post:
+      tags: [Tools]
+      operationId: archiveTool
+      summary: Archive a tool without deleting history
+      responses:
+        "200":
+          description: Archived tool
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tool"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/tools/{id}/versions:
+    parameters:
+      - $ref: "#/components/parameters/ToolID"
+    get:
+      tags: [Tools]
+      operationId: listToolVersions
+      summary: List registered versions for a tool
+      responses:
+        "200":
+          description: Version history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolVersionList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [Tools]
+      operationId: createToolVersion
+      summary: Register a tool version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateToolVersionRequest"
+      responses:
+        "201":
+          description: Registered version
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ToolVersion"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/Validation"
+
+  /api/v1/audit:
+    get:
+      tags: [Audit]
+      operationId: listAuditEvents
+      summary: Query audit events
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: action
+          in: query
+          description: Action prefix filter
+          schema:
+            type: string
+        - name: outcome
+          in: query
+          schema:
+            $ref: "#/components/schemas/AuditOutcome"
+        - name: resource_type
+          in: query
+          schema:
+            type: string
+        - name: resource_id
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Audit events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditEventList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/Validation"
+
+  /api/v1/metrics/summary:
+    get:
+      tags: [Metrics]
+      operationId: metricsSummary
+      summary: Dashboard metrics summary
+      responses:
+        "200":
+          description: Platform metrics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetricsSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/system/info:
+    get:
+      tags: [System]
+      operationId: systemInfo
+      summary: Non-secret platform information
+      responses:
+        "200":
+          description: Platform information
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemInfo"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /api/v1/auth/mfa/verify:
+    post:
+      tags: [Authentication]
+      operationId: verifyMFA
+      security: []
+      summary: Complete an MFA challenge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge_token, code]
+              properties:
+                challenge_token: { type: string }
+                code: { type: string }
+      responses:
+        "200":
+          description: Session created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IdentityResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/Validation" }
+
+  /api/v1/auth/mfa/setup:
+    post:
+      tags: [Authentication]
+      operationId: setupMFA
+      summary: Begin TOTP enrollment
+      responses:
+        "200":
+          description: TOTP secret and provisioning URL
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret: { type: string }
+                  otpauth_url: { type: string }
+
+  /api/v1/auth/mfa/enable:
+    post:
+      tags: [Authentication]
+      operationId: enableMFA
+      summary: Verify and enable TOTP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        "200":
+          description: Recovery codes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  recovery_codes:
+                    type: array
+                    items: { type: string }
+
+  /api/v1/auth/mfa/disable:
+    post:
+      tags: [Authentication]
+      operationId: disableMFA
+      summary: Disable TOTP after verifying the password and code
+      responses:
+        "204": { description: MFA disabled }
+
+  /api/v1/auth/oidc/enabled:
+    get:
+      tags: [Authentication]
+      operationId: oidcEnabled
+      security: []
+      summary: Whether enterprise SSO is configured
+      responses:
+        "200":
+          description: SSO availability
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+
+  /api/v1/auth/oidc/start:
+    get:
+      tags: [Authentication]
+      operationId: oidcStart
+      security: []
+      summary: Begin an OIDC authorization-code flow
+      parameters:
+        - { name: redirect, in: query, schema: { type: string } }
+      responses:
+        "302": { description: Redirect to identity provider }
+
+  /api/v1/auth/oidc/callback:
+    get:
+      tags: [Authentication]
+      operationId: oidcCallback
+      security: []
+      summary: OIDC callback
+      responses:
+        "302": { description: Redirect to the dashboard or login }
+
+  /api/v1/users:
+    get:
+      tags: [Administration]
+      operationId: listUsers
+      summary: List local users
+      responses:
+        "200":
+          description: Users
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  users:
+                    type: array
+                    items: { $ref: "#/components/schemas/UserSummary" }
+    post:
+      tags: [Administration]
+      operationId: createUser
+      summary: Create a local user
+      responses:
+        "201":
+          description: Created user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserSummary" }
+
+  /api/v1/users/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Administration]
+      operationId: updateUser
+      summary: Update a user, active state or roles
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserSummary" }
+
+  /api/v1/users/{id}/reset-password:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Administration]
+      operationId: resetUserPassword
+      summary: Reset a user password and revoke their sessions
+      responses:
+        "204": { description: Password reset }
+
+  /api/v1/roles:
+    get:
+      tags: [Administration]
+      operationId: listRoles
+      summary: List roles and permissions
+      responses:
+        "200":
+          description: Roles
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  roles:
+                    type: array
+                    items: { $ref: "#/components/schemas/Role" }
+
+  /api/v1/service-accounts:
+    get:
+      tags: [Administration]
+      operationId: listServiceAccounts
+      summary: List service accounts
+      responses:
+        "200":
+          description: Service accounts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service_accounts:
+                    type: array
+                    items: { $ref: "#/components/schemas/ServiceAccount" }
+    post:
+      tags: [Administration]
+      operationId: createServiceAccount
+      summary: Create a service account
+      responses:
+        "201":
+          description: Created service account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccount" }
+
+  /api/v1/service-accounts/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Administration]
+      operationId: updateServiceAccount
+      summary: Update or disable a service account
+      responses:
+        "200":
+          description: Updated service account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceAccount" }
+
+  /api/v1/api-keys:
+    get:
+      tags: [Administration]
+      operationId: listAPIKeys
+      summary: List API keys
+      responses:
+        "200":
+          description: API keys
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  api_keys:
+                    type: array
+                    items: { $ref: "#/components/schemas/APIKey" }
+    post:
+      tags: [Administration]
+      operationId: createAPIKey
+      summary: Create a scoped API key
+      responses:
+        "201":
+          description: API key with one-time secret
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIKeyCreated" }
+
+  /api/v1/api-keys/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [Administration]
+      operationId: revokeAPIKey
+      summary: Revoke an API key
+      responses:
+        "200":
+          description: Revoked key
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIKey" }
+
+  /api/v1/api-keys/{id}/rotate:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Administration]
+      operationId: rotateAPIKey
+      summary: Rotate an API key secret
+      responses:
+        "200":
+          description: Rotated key with one-time secret
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APIKeyCreated" }
+
+  /api/v1/allowlists:
+    get:
+      tags: [Governance]
+      operationId: listAllowlists
+      summary: List allowlists
+      responses:
+        "200":
+          description: Allowlists
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  allowlists:
+                    type: array
+                    items: { $ref: "#/components/schemas/Allowlist" }
+    post:
+      tags: [Governance]
+      operationId: createAllowlist
+      summary: Create an allowlist
+      responses:
+        "201":
+          description: Created allowlist
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Allowlist" }
+
+  /api/v1/allowlists/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Governance]
+      operationId: updateAllowlist
+      summary: Replace an allowlist
+      responses:
+        "200":
+          description: Updated allowlist
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Allowlist" }
+    delete:
+      tags: [Governance]
+      operationId: deleteAllowlist
+      summary: Delete an allowlist
+      responses:
+        "204": { description: Deleted }
+
+  /api/v1/engagements:
+    get:
+      tags: [Governance]
+      operationId: listEngagements
+      summary: List engagements
+      responses:
+        "200":
+          description: Engagements
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  engagements:
+                    type: array
+                    items: { $ref: "#/components/schemas/Engagement" }
+    post:
+      tags: [Governance]
+      operationId: createEngagement
+      summary: Register an engagement
+      responses:
+        "201":
+          description: Created engagement
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Engagement" }
+
+  /api/v1/engagements/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Governance]
+      operationId: updateEngagement
+      summary: Update an engagement
+      responses:
+        "200":
+          description: Updated engagement
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Engagement" }
+
+  /api/v1/policies:
+    get:
+      tags: [Governance]
+      operationId: listPolicies
+      summary: List policies
+      responses:
+        "200":
+          description: Policies
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  policies:
+                    type: array
+                    items: { $ref: "#/components/schemas/Policy" }
+    post:
+      tags: [Governance]
+      operationId: createPolicy
+      summary: Create a versioned policy
+      responses:
+        "201":
+          description: Created policy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Policy" }
+
+  /api/v1/policies/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Governance]
+      operationId: updatePolicy
+      summary: Create a new policy version
+      responses:
+        "200":
+          description: Updated policy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Policy" }
+
+  /api/v1/policies/{id}/versions:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Governance]
+      operationId: listPolicyVersions
+      summary: List policy versions
+      responses:
+        "200":
+          description: Versions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  versions:
+                    type: array
+                    items: { $ref: "#/components/schemas/PolicyVersion" }
+
+  /api/v1/runs:
+    get:
+      tags: [Runs]
+      operationId: listRuns
+      summary: List runs
+      parameters:
+        - { name: type, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 200 } }
+      responses:
+        "200":
+          description: Runs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runs:
+                    type: array
+                    items: { $ref: "#/components/schemas/Run" }
+                  next_cursor: { type: string }
+
+  /api/v1/runs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Runs]
+      operationId: getRun
+      summary: Get a run and its state events
+      responses:
+        "200":
+          description: Run detail
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  run: { $ref: "#/components/schemas/Run" }
+                  events:
+                    type: array
+                    items: { $ref: "#/components/schemas/RunEvent" }
+
+  /api/v1/runs/{id}/logs:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Runs]
+      operationId: listRunLogs
+      summary: List persisted run logs
+      parameters:
+        - { name: after_id, in: query, schema: { type: integer, format: int64 } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 1000 } }
+      responses:
+        "200":
+          description: Logs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logs:
+                    type: array
+                    items: { $ref: "#/components/schemas/RunLog" }
+
+  /api/v1/runs/{id}/events:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Runs]
+      operationId: streamRunEvents
+      summary: Stream sanitized logs and state changes over SSE
+      responses:
+        "200":
+          description: Server-sent event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+
+  /api/v1/runs/{id}/artifacts:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Runs]
+      operationId: listRunArtifacts
+      summary: List run artifacts
+      responses:
+        "200":
+          description: Artifacts
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  artifacts:
+                    type: array
+                    items: { $ref: "#/components/schemas/Artifact" }
+
+  /api/v1/simulations/definitions:
+    get:
+      tags: [Runs]
+      operationId: listSimulationDefinitions
+      summary: List predefined offline simulations
+      responses:
+        "200":
+          description: Definitions
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  definitions:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        description: { type: string }
+
+  /api/v1/simulations:
+    post:
+      tags: [Runs]
+      operationId: startSimulation
+      summary: Queue a predefined offline simulation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [definition]
+              properties:
+                definition: { type: string }
+                engagement_id: { type: [string, "null"] }
+      responses:
+        "201":
+          description: Queued run
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+
+  /api/v1/simulations/{id}/cancel:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Runs]
+      operationId: cancelRun
+      summary: Cancel a queued or running simulation
+      responses:
+        "200":
+          description: Cancelled run
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+
+  /api/v1/reports:
+    get:
+      tags: [Reports]
+      operationId: listReports
+      summary: List imported reports
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: tool, in: query, schema: { type: string } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Reports
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  reports:
+                    type: array
+                    items: { $ref: "#/components/schemas/Artifact" }
+                  next_cursor: { type: string }
+
+  /api/v1/reports/import:
+    post:
+      tags: [Reports]
+      operationId: importReport
+      summary: Import a normalized JSON assessment report
+      parameters:
+        - { name: Idempotency-Key, in: header, schema: { type: string, maxLength: 128 } }
+      responses:
+        "201":
+          description: Imported report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Artifact" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { description: Report exceeds configured size limit }
+        "422": { $ref: "#/components/responses/Validation" }
+
+  /api/v1/reports/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Reports]
+      operationId: getReport
+      summary: Get an imported report with content
+      responses:
+        "200":
+          description: Report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Artifact" }
+
+  /api/v1/reports/{id}/export:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [Reports]
+      operationId: exportReport
+      summary: Download report JSON
+      responses:
+        "200":
+          description: Report JSON
+          content:
+            application/json:
+              schema: {}
+
+  /api/v1/settings:
+    get:
+      tags: [Administration]
+      operationId: getSettings
+      summary: List administrator-managed settings
+      responses:
+        "200":
+          description: Settings
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  settings:
+                    type: object
+                    additionalProperties: true
+                  descriptions:
+                    type: object
+                    additionalProperties: { type: string }
+    patch:
+      tags: [Administration]
+      operationId: updateSettings
+      summary: Update administrator-managed settings
+      responses:
+        "200":
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/v1/notifications:
+    get:
+      tags: [Administration]
+      operationId: listNotificationChannels
+      summary: List notification channels
+      responses:
+        "200":
+          description: Channels
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  channels:
+                    type: array
+                    items: { $ref: "#/components/schemas/NotificationChannel" }
+    post:
+      tags: [Administration]
+      operationId: createNotificationChannel
+      summary: Create a notification channel
+      responses:
+        "201":
+          description: Created channel
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationChannel" }
+
+  /api/v1/notifications/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [Administration]
+      operationId: updateNotificationChannel
+      summary: Update a notification channel
+      responses:
+        "200":
+          description: Updated channel
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationChannel" }
+    delete:
+      tags: [Administration]
+      operationId: deleteNotificationChannel
+      summary: Delete a notification channel
+      responses:
+        "204": { description: Deleted }
+
+  /api/v1/notifications/{id}/test:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [Administration]
+      operationId: testNotificationChannel
+      summary: Send a test notification
+      responses:
+        "200":
+          description: Delivered or delivery failed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
+
+  /api/v1/notifications/deliveries:
+    get:
+      tags: [Administration]
+      operationId: listNotificationDeliveries
+      summary: List recent notification deliveries
+      responses:
+        "200":
+          description: Deliveries
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deliveries:
+                    type: array
+                    items: { $ref: "#/components/schemas/NotificationDelivery" }
+
+  /api/v1/lab/status:
+    get:
+      tags: [Lab]
+      operationId: labStatus
+      summary: Lab profile and controller status
+      responses:
+        "200":
+          description: Lab status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabStatus" }
+
+  /api/v1/lab/strix/runs:
+    get:
+      tags: [Lab]
+      operationId: listLabStrixRuns
+      summary: List Strix lab runs
+      responses:
+        "200":
+          description: Runs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runs:
+                    type: array
+                    items: { $ref: "#/components/schemas/LabStrixRun" }
+    post:
+      tags: [Lab]
+      operationId: startLabStrixRun
+      summary: Start a predefined Strix scan against the fixed Juice Shop target
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                mode: { type: string, enum: [quick, standard] }
+      responses:
+        "201":
+          description: Started run
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabStrixRun" }
+
+  /api/v1/lab/strix/findings:
+    get:
+      tags: [Lab]
+      operationId: getLabStrixFindingsSummary
+      summary: Latest Strix findings summary for dashboards
+      responses:
+        "200":
+          description: Findings summary
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabFindingsSummary" }
+
+  /api/v1/lab/strix/runs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Lab]
+      operationId: getLabStrixRun
+      summary: Get a Strix lab run
+      responses:
+        "200":
+          description: Run
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabStrixRun" }
+
+  /api/v1/lab/strix/runs/{id}/events:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Lab]
+      operationId: streamLabStrixEvents
+      summary: Stream Strix lab logs over SSE
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: { type: string }
+
+  /api/v1/lab/strix/runs/{id}/cancel:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Lab]
+      operationId: cancelLabStrixRun
+      summary: Cancel a Strix lab run
+      responses:
+        "200":
+          description: Cancelled run
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabStrixRun" }
+
+  /api/v1/lab/strix/runs/{id}/findings:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Lab]
+      operationId: getLabStrixFindings
+      summary: Read Strix vulnerabilities.json
+      responses:
+        "200":
+          description: Findings
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/v1/lab/strix/runs/{id}/import:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Lab]
+      operationId: importLabStrixFindings
+      summary: Import Strix findings as a Monarch report
+      responses:
+        "201":
+          description: Imported report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Artifact" }
+
+  /api/v1/lab/artex/runs:
+    get:
+      tags: [Lab]
+      operationId: listLabArtexRuns
+      summary: List Artex lab tasks
+      responses:
+        "200":
+          description: Tasks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runs:
+                    type: array
+                    items: { $ref: "#/components/schemas/LabArtexRun" }
+    post:
+      tags: [Lab]
+      operationId: startLabArtexRun
+      summary: Queue an Artex task against the fixed Juice Shop target
+      responses:
+        "201":
+          description: Task queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabArtexRun" }
+
+  /api/v1/lab/artex/runs/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Lab]
+      operationId: getLabArtexRun
+      summary: Get an Artex lab task
+      responses:
+        "200":
+          description: Task
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabArtexRun" }
+
+  /api/v1/lab/llm:
+    get:
+      tags: [Lab]
+      operationId: getLabLLM
+      summary: Read the runtime LLM configuration (key never returned)
+      responses:
+        "200":
+          description: Runtime LLM configuration
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabLLMConfig" }
+    put:
+      tags: [Lab]
+      operationId: saveLabLLM
+      summary: Save the runtime LLM credentials used by Strix and Artex
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [model, base_url]
+              properties:
+                model: { type: string }
+                base_url: { type: string }
+                api_key:
+                  type: string
+                  description: Encrypted before storage. Blank keeps the saved key.
+      responses:
+        "200":
+          description: Saved configuration
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabLLMConfig" }
+    delete:
+      tags: [Lab]
+      operationId: clearLabLLM
+      summary: Remove the saved runtime LLM key
+      responses:
+        "204":
+          description: Cleared
+
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: monarch_session
+    apiKeyAuth:
+      type: http
+      scheme: bearer
+      description: "Monarch API key: mnk_live_<key_id>_<secret>"
+
+  parameters:
+    ToolID:
+      name: id
+      in: path
+      required: true
+      description: Tool UUID or slug
+      schema:
+        type: string
+    SessionID:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    Unauthorized:
+      description: Authentication required
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Forbidden:
+      description: Permission denied
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Conflict:
+      description: Resource conflict or invalid state transition
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    Validation:
+      description: Validation failed
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+    RateLimited:
+      description: Authentication rate limit exceeded
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, detail]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        request_id:
+          type: [string, "null"]
+
+    HealthResponse:
+      type: object
+      required: [status, version]
+      properties:
+        status:
+          type: string
+        version:
+          type: string
+
+    ReadyResponse:
+      type: object
+      required: [status, checks]
+      properties:
+        status:
+          type: string
+        checks:
+          type: object
+          additionalProperties:
+            type: string
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+
+    MFAChallenge:
+      type: object
+      required: [mfa_required, challenge_token, expires_in]
+      properties:
+        mfa_required: { type: boolean }
+        challenge_token: { type: string }
+        expires_in: { type: integer }
+
+    ChangePasswordRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          minLength: 1
+        new_password:
+          type: string
+          minLength: 15
+          maxLength: 1024
+
+    Workspace:
+      type: object
+      required: [id, slug, name, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    User:
+      type: object
+      required: [id, workspace_id, email, display_name, is_active, mfa_enabled, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        workspace_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        display_name:
+          type: string
+        is_active:
+          type: boolean
+        mfa_enabled:
+          type: boolean
+        last_login_at:
+          type: [string, "null"]
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    Session:
+      type: object
+      required: [id, user_id, created_at, last_seen_at, expires_at, ip_address, user_agent]
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        created_at:
+          type: string
+          format: date-time
+        last_seen_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        revoked_at:
+          type: [string, "null"]
+          format: date-time
+        ip_address:
+          type: string
+        user_agent:
+          type: string
+
+    Identity:
+      type: object
+      required: [user, roles, permissions]
+      properties:
+        user:
+          $ref: "#/components/schemas/User"
+        roles:
+          type: array
+          items:
+            type: string
+        permissions:
+          type: array
+          items:
+            type: string
+
+    IdentityResponse:
+      allOf:
+        - $ref: "#/components/schemas/Identity"
+        - type: object
+          required: [workspace]
+          properties:
+            workspace:
+              $ref: "#/components/schemas/Workspace"
+            session:
+              oneOf:
+                - $ref: "#/components/schemas/Session"
+                - type: "null"
+            mfa_enrollment_required:
+              type: boolean
+
+    SessionList:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/Session"
+
+    AdminState:
+      type: string
+      enum: [enabled, disabled, archived]
+
+    Tool:
+      type: object
+      required:
+        - id
+        - workspace_id
+        - slug
+        - name
+        - description
+        - vendor
+        - license
+        - integration_type
+        - admin_state
+        - installation_state
+        - health_state
+        - version_state
+        - capabilities
+        - report_schema_version
+        - supported_formats
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        workspace_id:
+          type: string
+          format: uuid
+        slug:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        vendor:
+          type: string
+        license:
+          type: string
+        integration_type:
+          type: string
+        admin_state:
+          $ref: "#/components/schemas/AdminState"
+        installation_state:
+          type: string
+          enum: [unknown, reported_installed, verified_installed, not_installed]
+        health_state:
+          type: string
+          enum: [unknown, healthy, degraded, unavailable]
+        version_state:
+          type: string
+          enum: [unverified, verified, update_available]
+        current_version:
+          type: [string, "null"]
+        homepage:
+          type: [string, "null"]
+        user_guide:
+          type: [string, "null"]
+        capabilities:
+          type: array
+          items:
+            type: string
+        report_schema_version:
+          type: string
+        supported_formats:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ToolList:
+      type: object
+      required: [tools]
+      properties:
+        tools:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tool"
+
+    UpdateToolRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 120
+        description:
+          type: string
+          maxLength: 2000
+        vendor:
+          type: string
+          maxLength: 120
+        license:
+          type: string
+          maxLength: 80
+        homepage:
+          type: [string, "null"]
+        user_guide:
+          type: [string, "null"]
+        capabilities:
+          type: array
+          items:
+            type: string
+        report_schema_version:
+          type: string
+          maxLength: 40
+        supported_formats:
+          type: array
+          items:
+            type: string
+
+    ToolVersion:
+      type: object
+      required:
+        - id
+        - tool_id
+        - version
+        - report_schema_version
+        - verification_status
+        - is_deprecated
+        - registered_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        tool_id:
+          type: string
+          format: uuid
+        version:
+          type: string
+        source_repository:
+          type: [string, "null"]
+        release_notes_url:
+          type: [string, "null"]
+        report_schema_version:
+          type: string
+        container_image:
+          type: [string, "null"]
+        container_digest:
+          type: [string, "null"]
+        verification_status:
+          type: string
+          enum: [unverified, verified, rejected]
+        is_deprecated:
+          type: boolean
+        registered_by:
+          type: [string, "null"]
+          format: uuid
+        registered_at:
+          type: string
+          format: date-time
+        verified_by:
+          type: [string, "null"]
+          format: uuid
+        verified_at:
+          type: [string, "null"]
+          format: date-time
+
+    ToolVersionList:
+      type: object
+      required: [versions]
+      properties:
+        versions:
+          type: array
+          items:
+            $ref: "#/components/schemas/ToolVersion"
+
+    CreateToolVersionRequest:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: string
+          maxLength: 80
+        source_repository:
+          type: [string, "null"]
+        release_notes_url:
+          type: [string, "null"]
+        report_schema_version:
+          type: string
+          maxLength: 40
+        container_image:
+          type: [string, "null"]
+          maxLength: 255
+        container_digest:
+          type: [string, "null"]
+          maxLength: 255
+
+    AuditOutcome:
+      type: string
+      enum: [success, failure]
+
+    AuditEvent:
+      type: object
+      required:
+        - id
+        - workspace_id
+        - actor_type
+        - action
+        - resource_type
+        - outcome
+        - metadata
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        workspace_id:
+          type: string
+          format: uuid
+        actor_type:
+          type: string
+          enum: [user, system, anonymous, service_account]
+        actor_id:
+          type: [string, "null"]
+          format: uuid
+        actor_email:
+          type: [string, "null"]
+        action:
+          type: string
+        resource_type:
+          type: string
+        resource_id:
+          type: [string, "null"]
+        outcome:
+          $ref: "#/components/schemas/AuditOutcome"
+        request_id:
+          type: [string, "null"]
+        ip_address:
+          type: [string, "null"]
+        metadata:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+
+    AuditEventList:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/AuditEvent"
+        next_cursor:
+          type: string
+
+    ActivityPoint:
+      type: object
+      required: [date, events]
+      properties:
+        date:
+          type: string
+          format: date
+        events:
+          type: integer
+          format: int64
+
+    MetricsSummary:
+      type: object
+      required:
+        - registered_tools
+        - enabled_tools
+        - archived_tools
+        - active_sessions
+        - audit_events_24h
+        - activity
+        - generated_at
+      properties:
+        registered_tools:
+          type: integer
+          format: int64
+        enabled_tools:
+          type: integer
+          format: int64
+        archived_tools:
+          type: integer
+          format: int64
+        active_sessions:
+          type: integer
+          format: int64
+        audit_events_24h:
+          type: integer
+          format: int64
+        activity:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActivityPoint"
+        generated_at:
+          type: string
+          format: date-time
+        runs_total:
+          type: integer
+          format: int64
+        runs_completed:
+          type: integer
+          format: int64
+        runs_failed:
+          type: integer
+          format: int64
+        runs_cancelled:
+          type: integer
+          format: int64
+        reports_imported:
+          type: integer
+          format: int64
+        active_api_keys:
+          type: integer
+          format: int64
+        mean_duration_ms:
+          type: integer
+          format: int64
+        success_rate:
+          type: number
+        run_activity:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActivityPoint"
+        report_activity:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActivityPoint"
+
+    SystemInfo:
+      type: object
+      required:
+        - version
+        - environment
+        - started_at
+        - uptime_seconds
+        - database
+        - session_idle_minutes
+        - session_max_hours
+        - workspace
+      properties:
+        version:
+          type: string
+        environment:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        uptime_seconds:
+          type: integer
+          format: int64
+        database:
+          type: string
+          enum: [ready, unavailable]
+        session_idle_minutes:
+          type: integer
+        session_max_hours:
+          type: integer
+        workspace:
+          $ref: "#/components/schemas/Workspace"
+
+    UserSummary:
+      allOf:
+        - $ref: "#/components/schemas/User"
+        - type: object
+          required: [roles]
+          properties:
+            roles:
+              type: array
+              items: { type: string }
+
+    Role:
+      type: object
+      required: [id, key, name, permissions]
+      properties:
+        id: { type: string, format: uuid }
+        key: { type: string }
+        name: { type: string }
+        description: { type: string }
+        permissions:
+          type: array
+          items: { type: string }
+
+    ServiceAccount:
+      type: object
+      required: [id, workspace_id, name, is_active, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        is_active: { type: boolean }
+        created_by: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    APIKey:
+      type: object
+      required: [id, workspace_id, name, key_prefix, scopes, rate_limit_per_minute, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        service_account_id: { type: [string, "null"], format: uuid }
+        service_account_name: { type: [string, "null"] }
+        user_id: { type: [string, "null"], format: uuid }
+        name: { type: string }
+        key_prefix: { type: string }
+        scopes:
+          type: array
+          items: { type: string }
+        allowed_cidrs:
+          type: array
+          items: { type: string }
+        rate_limit_per_minute: { type: integer }
+        expires_at: { type: [string, "null"], format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+        revoked_at: { type: [string, "null"], format: date-time }
+        created_by: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+
+    APIKeyCreated:
+      allOf:
+        - $ref: "#/components/schemas/APIKey"
+        - type: object
+          required: [secret]
+          properties:
+            secret: { type: string }
+
+    AllowlistEntry:
+      type: object
+      required: [id, value]
+      properties:
+        id: { type: string, format: uuid }
+        value: { type: string }
+        description: { type: string }
+        created_at: { type: string, format: date-time }
+
+    Allowlist:
+      type: object
+      required: [id, workspace_id, name, type, enabled, entries, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        name: { type: string }
+        type: { type: string, enum: [client_ip, user, tool] }
+        description: { type: string }
+        enabled: { type: boolean }
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/AllowlistEntry" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Engagement:
+      type: object
+      required: [id, workspace_id, name, status, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        name: { type: string }
+        client_name: { type: string }
+        owner_id: { type: [string, "null"], format: uuid }
+        owner_email: { type: [string, "null"] }
+        status: { type: string, enum: [draft, approved, rejected, expired] }
+        authorization_evidence: { type: string }
+        scope: { type: string }
+        valid_from: { type: [string, "null"], format: date }
+        valid_until: { type: [string, "null"], format: date }
+        review_notes: { type: string }
+        run_count: { type: integer }
+        report_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Policy:
+      type: object
+      required: [id, workspace_id, name, type, enabled, current_version, document, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        name: { type: string }
+        type: { type: string }
+        description: { type: string }
+        enabled: { type: boolean }
+        current_version: { type: integer }
+        document: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    PolicyVersion:
+      type: object
+      required: [id, policy_id, version, document, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        policy_id: { type: string, format: uuid }
+        version: { type: integer }
+        document: { type: object, additionalProperties: true }
+        note: { type: string }
+        created_by: { type: [string, "null"], format: uuid }
+        created_at: { type: string, format: date-time }
+
+    Run:
+      type: object
+      required: [id, workspace_id, type, module_id, status, created_at, log_count, artifact_count]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        engagement_id: { type: [string, "null"], format: uuid }
+        type: { type: string, enum: [simulation, imported_assessment, internal_processing, lab_assessment] }
+        module_id: { type: string }
+        module_version: { type: [string, "null"] }
+        status: { type: string, enum: [queued, running, completed, failed, cancelled] }
+        created_by: { type: [string, "null"], format: uuid }
+        created_by_email: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        started_at: { type: [string, "null"], format: date-time }
+        completed_at: { type: [string, "null"], format: date-time }
+        duration_ms: { type: [integer, "null"] }
+        exit_reason: { type: [string, "null"] }
+        log_count: { type: integer }
+        artifact_count: { type: integer }
+        metadata: { type: object, additionalProperties: true }
+
+    RunLog:
+      type: object
+      required: [id, run_id, sequence, level, message, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        run_id: { type: string, format: uuid }
+        sequence: { type: integer, format: int64 }
+        level: { type: string, enum: [debug, info, warn, error] }
+        message: { type: string }
+        created_at: { type: string, format: date-time }
+
+    RunEvent:
+      type: object
+      required: [id, run_id, event_type, detail, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        run_id: { type: string, format: uuid }
+        event_type: { type: string }
+        detail: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+
+    Artifact:
+      type: object
+      required: [id, workspace_id, kind, name, content_type, size_bytes, sha256, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        run_id: { type: [string, "null"], format: uuid }
+        tool_id: { type: [string, "null"], format: uuid }
+        tool_slug: { type: [string, "null"] }
+        tool_name: { type: [string, "null"] }
+        engagement_id: { type: [string, "null"], format: uuid }
+        kind: { type: string, enum: [report, attachment] }
+        name: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
+        sha256: { type: string }
+        content: {}
+        metadata: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: [string, "null"], format: date-time }
+
+    NotificationChannel:
+      type: object
+      required: [id, workspace_id, name, kind, config, events, enabled]
+      properties:
+        id: { type: string, format: uuid }
+        workspace_id: { type: string, format: uuid }
+        name: { type: string }
+        kind: { type: string, enum: [webhook, slack, email] }
+        config: { type: object, additionalProperties: true }
+        events:
+          type: array
+          items: { type: string }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    NotificationDelivery:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        channel_id: { type: string, format: uuid }
+        channel_name: { type: string }
+        event: { type: string }
+        payload: { type: object, additionalProperties: true }
+        status: { type: string, enum: [pending, delivered, failed] }
+        attempts: { type: integer }
+        last_error: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+        delivered_at: { type: [string, "null"], format: date-time }
+    LabStatus:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        controller: { type: boolean }
+        juice_shop_url: { type: string }
+        artex_url: { type: string }
+        error: { type: string }
+        llm: { $ref: "#/components/schemas/LabLLMConfig" }
+        controller_status:
+          type: object
+          additionalProperties: true
+
+    LabLLMConfig:
+      type: object
+      required: [configured]
+      properties:
+        configured: { type: boolean }
+        source: { type: string, enum: [database, environment] }
+        model: { type: string }
+        base_url: { type: string }
+        api_key_hint: { type: string }
+        updated_at: { type: string }
+
+    LabStrixRun:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string }
+        container: { type: string }
+        status: { type: string }
+        exit_code: { type: integer }
+        created_at: { type: string }
+        mode: { type: string }
+        target: { type: string }
+        findings: {}
+        findings_path: { type: string }
+        cancelled: { type: boolean }
+        monarch_run_id: { type: string }
+    LabArtexRun:
+      type: object
+      properties:
+        id: { type: [string, integer] }
+        description: { type: string }
+        goal: { type: string }
+        status: { type: string }
+        created_at: { type: string }
+        findings: { type: object, additionalProperties: true }
+        target: { type: string }
+        scope: { type: string }
+        console_url: { type: string }
+    LabFindingsSummary:
+      type: object
+      properties:
+        run_id: { type: string }
+        status: { type: string }
+        mode: { type: string }
+        created_at: { type: string }
+        counts:
+          type: object
+          additionalProperties: { type: integer }
+        total: { type: integer }
+        findings:
+          type: array
+          items: { $ref: "#/components/schemas/LabFinding" }
+    LabFinding:
+      type: object
+      properties:
+        id: { type: string }
+        title: { type: string }
+        severity: { type: string }
+        cvss: { type: [number, "null"] }
+        endpoint: { type: [string, "null"] }
+        method: { type: [string, "null"] }
+        timestamp: { type: string }

@@ -1,0 +1,354 @@
+# Monarch
+
+**Modular security-tooling control plane — v0.1.0**
+
+Monarch is the management and governance layer for a portfolio of LLM-based security tools. This
+repository implements the full control plane described in [`plan.md`](plan.md): identity and MFA,
+RBAC, declarative tool registration, version history, policies and allowlists, isolated simulations,
+report ingestion, API keys, audit, notifications, metrics, tracing, Docker Compose and Kubernetes
+deployment assets.
+
+Monarch is a **management plane**. It does not expose an API that dispatches offensive agents at
+external targets. Simulations run only against bundled synthetic fixtures.
+
+---
+
+## Feature status
+
+| Area | Implemented |
+| --- | --- |
+| Go gateway, React console, PostgreSQL, Compose | ✅ |
+| Local auth, Argon2id, server sessions, idle/absolute expiry | ✅ |
+| TOTP MFA, recovery codes, admin MFA-enforcement policy | ✅ |
+| RBAC (5 roles, granular permissions, backend enforcement) | ✅ |
+| User administration and password resets | ✅ |
+| Service accounts and scoped API keys | ✅ |
+| API key rotation, revocation, expiry, CIDR and rate limits | ✅ |
+| Declarative registry: Strix, Artex, Decepticon manifests | ✅ |
+| Tool enable/disable/archive and version history | ✅ |
+| Allowlists (client IP, tool), engagements, versioned policies | ✅ |
+| Offline simulation queue, worker leases, heartbeat, cancellation, retries | ✅ |
+| Persisted run logs, state timeline, SSE live logs | ✅ |
+| Report import, validation, idempotency, export and retention | ✅ |
+| Audit log with cursor pagination | ✅ |
+| Dashboard metrics, runs/report activity, success rate | ✅ |
+| Prometheus metrics endpoint and provisioning | ✅ |
+| OpenTelemetry OTLP tracing + collector | ✅ |
+| Webhook, Slack and SMTP notifications with delivery history | ✅ |
+| OIDC authorization-code login with account linking | ✅ (requires provider config) |
+| Docker Compose deployment | ✅ |
+| Kubernetes manifests and network policies | ✅ (manifests provided, not cluster-tested here) |
+| Lab-only Strix + Artex + Juice Shop profile | ✅ (Docker socket required; isolated network) |
+| Backup/restore runbook and scripts | ✅ |
+
+Remaining hardening (not release blockers for this implementation): PostgreSQL row-level security is
+still application-enforced because the runtime uses a single workspace role; login rate limiting is
+per-instance; large artifacts remain in PostgreSQL instead of S3; Kubernetes and OIDC need
+environment-specific validation; supply-chain signing/SBOM attestation is not yet wired into CI.
+See [`docs/architecture/platform.md`](docs/architecture/platform.md) for the detailed boundary.
+
+---
+
+## Quick start
+
+Requirements: Docker with Compose v2.
+
+```bash
+cp .env.example .env
+# Change MONARCH_BOOTSTRAP_ADMIN_PASSWORD, POSTGRES_PASSWORD, MONARCH_API_KEY_PEPPER
+# and MONARCH_ENCRYPTION_KEY before exposing the stack.
+
+docker compose up --build -d
+open http://localhost:8088
+```
+
+The bootstrap administrator is created only when the users table is empty:
+
+```
+Email:    admin@monarch.local
+Password: the value of MONARCH_BOOTSTRAP_ADMIN_PASSWORD in .env
+```
+
+Development default: `monarch-dev-password-change-me`. Rotate it immediately from **System → Change
+password**. Production rejects the known development password.
+
+The stack runs PostgreSQL, migrations, gateway, worker, web, Caddy, Prometheus and the OpenTelemetry
+collector. Only Caddy publishes a host port (`8088`); PostgreSQL binds to loopback for local gateway
+development only. Download the Caddy/ingress TLS setup before using a real domain.
+
+```bash
+make smoke      # API/auth/security checks
+make test       # Go tests + web typecheck/build
+make test-e2e   # Playwright, stack must be running
+docker compose ps
+```
+
+---
+
+## Local development
+
+```bash
+cp .env.example .env
+make dev-db      # PostgreSQL on 127.0.0.1:5432
+make migrate
+make run-api     # gateway :8080, public origin http://localhost:5173
+make run-web     # Vite :5173
+make run-worker  # background worker
+```
+
+Host development uses `MONARCH_PUBLIC_ORIGIN=http://localhost:5173`; Compose overrides the browser
+origin with `MONARCH_PROXY_ORIGIN=http://localhost:8088`.
+
+Useful commands:
+
+```bash
+make help
+make lint
+make logs
+make down
+docker compose down -v   # destroys the local database volume
+```
+
+---
+
+## Lab profile: Strix, Artex and Juice Shop
+
+A dedicated, lab-only profile runs Strix in a container, the official Artex stack in a separate
+Compose project, and OWASP Juice Shop as the fixed target. It is **not** part of the default control
+plane and must never be exposed to untrusted users: Strix and the Artex runner need host Docker socket
+access so they can create their own sandbox containers.
+
+```bash
+make lab-up
+```
+
+Then open **Lab → LLM credentials** in Monarch and paste a key from
+[opencode.ai](https://opencode.ai). The key is encrypted with `MONARCH_ENCRYPTION_KEY`, stored in
+PostgreSQL, never returned by the API, and applied to both tools at launch. The environment remains a
+fallback for headless deployments:
+
+```bash
+# Optional .env fallback when no runtime key is saved
+OPENCODE_API_KEY=...
+# Runtime model/base defaults can also be overridden here:
+# STRIX_LLM=openai/deepseek-v4.1-flash
+# LLM_API_BASE=https://opencode.ai/inference/go/openai/v1
+# ARTEX_ADMIN_PASSWORD=monarch-lab-artex-password
+```
+
+Services/links:
+
+| Service | Link |
+| --- | --- |
+| Monarch | http://localhost:8088 |
+| Lab page | http://localhost:8088/lab |
+| Juice Shop | http://localhost:3001 |
+| Artex console | http://localhost:8787 |
+| Strix | launched from **Lab → Start Strix** |
+
+The Lab page starts only a predefined Strix scan or Artex task against `http://juice-shop:3000`;
+there is no free-form target input. The **Run output** console streams Strix's filtered agent
+progress — turns, tools, LLM calls, coverage and findings — from its internal `strix.log`. Strix
+results can be imported as a Monarch report (enable the Strix reporting integration first). Artex uses
+its own console for the detailed agent view; the console login is `ARTEX` with `ARTEX_ADMIN_PASSWORD`
+(the lab controller initializes it automatically).
+
+OpenCode Go requires a stable `x-opencode-session` header on chat requests. The controller injects it
+per run for Strix (`LLM_EXTRA_HEADERS`) and configures the Artex LLM profile with
+`session_header_key: x-opencode-session`, so saved keys work without manual client configuration.
+
+The **Overview** dashboard shows a live severity breakdown and the top findings from the most recent
+Strix run that has findings. It refreshes every 5 seconds while a scan is running and every 30 seconds
+otherwise; completed scans remain visible until a newer scan produces findings.
+
+Lab scans are also first-class Monarch records. Starting a scan creates a `lab_assessment` run under
+**Runs**, linked to an automatically managed **Monarch Lab — OWASP Juice Shop** engagement under
+**Engagements**. When the scan finishes, the controller syncs its final status and automatically
+imports `vulnerabilities.json` as a report, attached to the run and engagement. Older runs can still
+be imported manually from the Lab page.
+
+For a complete lab reset:
+
+```bash
+make lab-down
+docker compose -f compose.lab-artex.yaml down -v
+docker volume rm monarch-lab-strix-runs
+```
+
+The lab profile creates the `monarch-lab` network shared by Juice Shop, the Strix sandbox and Artex
+task proxies. Docker socket mounts exist only in `lab-controller`, the Strix CLI container it launches,
+and `artex-runner`; the default gateway/database/web containers remain socket-free.
+
+---
+
+## Architecture
+
+```
+Browser
+  │ HTTPS
+  ▼
+Caddy / Ingress
+  ├── /, /assets/* ──► web (nginx)
+  └── /api/*, /healthz, /readyz ──► gateway (Go)
+                                      │
+                                      ├── PostgreSQL (state, queue, audit, reports)
+                                      ├── manifests (startup registry seed)
+                                      └── OTLP ──► collector
+
+worker (Go) ── claims jobs from PostgreSQL (FOR UPDATE SKIP LOCKED),
+               runs only predefined synthetic fixtures, writes logs/artifacts
+```
+
+- **Gateway and worker share one Go module/image** with separate entrypoints (`cmd/gateway`,
+  `cmd/worker`, `cmd/migrate`).
+- **PostgreSQL is the queue**: worker leases, heartbeats, cancellation, retries and reconciliation.
+- **SSE** carries live run logs; PostgreSQL remains authoritative for replay.
+- **Reports are inert JSONB**: size-limited, schema-checked, idempotent and rendered as text.
+
+Repository layout:
+
+```
+apps/gateway/        Go gateway, worker, migrations entrypoint
+apps/web/            React + TypeScript + Vite + Tailwind console
+contracts/openapi.yaml
+database/migrations/  Goose SQL migrations
+integrations/manifests/  strix.yaml, artex.yaml, decepticon.yaml
+deployment/          Caddy, Prometheus, OpenTelemetry, Kubernetes
+docs/                architecture, ADRs, operations, API
+scripts/             backup/restore helpers
+tests/smoke/         authenticated API and security smoke checks
+```
+
+---
+
+## Tool registry
+
+Tools are registered from strict declarative YAML. Unknown fields are rejected, manifests cannot
+enable a tool, and no command or invocation metadata is representable.
+
+| Tool | Integration | Initial state |
+| --- | --- | --- |
+| Strix | report-import | disabled, unverified |
+| Artex | report-import | disabled, unverified |
+| Decepticon | report-import | disabled, unverified |
+
+Startup insertion is idempotent and never overwrites administrative state. Enable a reporting
+integration from the registry page before importing reports for that tool. Security-relevant
+lifecycle changes and version registrations are audited in the same transaction.
+
+---
+
+## Execution, reports and policies
+
+- **Simulations** accept only predefined IDs: `synthetic-recon`, `report-validator`,
+  `synthetic-assessment`. No free-form target address, command or external network path is accepted.
+- **Worker** claims jobs from PostgreSQL, renews a 60-second lease, emits logs/events, produces a
+  synthetic artifact and handles cancellation between steps.
+- **Reports** require an enabled tool, matching schema, optional approved engagement, size limits,
+  optional `Idempotency-Key`, and are stored with SHA-256 checksums. Export returns the original JSON.
+- **Allowlists** restrict client IPs and report-import tools when enabled. **Engagements** record
+  authorization evidence and validity. **Policies** are versioned JSON documents; every edit creates
+  a new immutable version.
+- **API keys** use `mnk_live_<key_id>_<secret>`, are shown once, HMAC-hashed with a server pepper, and
+  support scopes, expiry, rotation, revocation, CIDR restrictions and per-key rate limits. They are
+  limited to read/import scopes and cannot invoke simulations.
+- **Notifications** support signed webhooks, Slack webhooks and SMTP email with delivery history.
+
+---
+
+## Security model
+
+- Passwords: Argon2id, minimum 15 characters, per-password salt.
+- Sessions: 256-bit random token stored as SHA-256 digest, HTTP-only/SameSite cookie, idle and
+  absolute expiry, immediate revocation.
+- CSRF: SameSite plus Origin/Referer validation for cookie-authenticated unsafe requests; API-key
+  requests skip origin checks but require bearer credentials and scopes.
+- MFA: TOTP secrets encrypted with AES-256-GCM using `MONARCH_ENCRYPTION_KEY`; recovery codes stored
+  as SHA-256 hashes; optional administrator enrollment enforcement at login.
+- Authorization: backend RBAC on every route; API keys receive only their scopes; deny by default.
+- Audit: append-only application trail for authentication, users, keys, policies, tools, runs,
+  reports, allowlists, settings and notifications.
+- Manifests and imported reports are untrusted data, never executable instructions or HTML.
+- Containers: non-root where possible, read-only root filesystems, dropped capabilities,
+  `no-new-privileges`, no Docker socket, isolated worker/database networks.
+- Production checks reject insecure cookies, HTTP public origins, the development API-key pepper and
+  missing encryption keys.
+
+Known hardening gaps: PostgreSQL RLS, distributed rate limiting, production OIDC regression testing,
+S3 artifact offload, image signing/SBOM attestations and HA validation.
+
+---
+
+## API and contracts
+
+Base path: `/api/v1`. Errors use RFC 9457 `application/problem+json` with `request_id`. Timestamps
+are UTC. Cursor pagination is used for audit, runs and reports. SSE endpoint:
+
+```text
+GET /api/v1/runs/{id}/events
+Last-Event-ID: <run_log_id>
+```
+
+The OpenAPI contract is [`contracts/openapi.yaml`](contracts/openapi.yaml). Regenerate the typed
+client after contract changes:
+
+```bash
+cd apps/web && npm run generate:api
+```
+
+API keys authenticate with:
+
+```http
+Authorization: Bearer mnk_live_...
+```
+
+---
+
+## Operations
+
+```bash
+docker compose logs -f --tail=100
+docker compose exec -T prometheus wget -qO- http://gateway:8080/metrics
+docker compose run --rm migrate status
+```
+
+Prometheus is available internally at `prometheus:9090`; OTLP spans go to `otel:4318`. Enable tracing
+in a host-run gateway with `MONARCH_OTLP_ENDPOINT=http://otel:4318`.
+
+Backup and restore:
+
+```bash
+./scripts/backup.sh
+./scripts/restore.sh backups/monarch-<stamp>.dump
+```
+
+See [`docs/operations/runbook.md`](docs/operations/runbook.md) for bootstrap, secret rotation,
+retention, worker recovery, OIDC, notifications, Kubernetes and restore verification.
+
+---
+
+## Testing
+
+```bash
+cd apps/gateway && go test ./... && golangci-lint run ./...
+cd apps/web && npm run typecheck && npm test && npm run build
+cd apps/web && MONARCH_E2E_BASE_URL=http://localhost:8088 npm run test:e2e
+./tests/smoke/smoke.sh
+```
+
+Coverage includes Argon2id password handling, MFA codes/recovery, manifest rejection of executable
+fields, queue-backed run execution, API-key scope enforcement, report idempotency, RBAC denials,
+notification delivery, SSE replay and mobile/desktop navigation. CI runs Go tests, contract
+generation drift checks, web builds, container builds and the Compose E2E suite.
+
+---
+
+## Design references
+
+- [`plan.md`](plan.md) — full technical design and roadmap.
+- [`docs/architecture/platform.md`](docs/architecture/platform.md) — implemented architecture.
+- [`docs/adr/0002-full-platform.md`](docs/adr/0002-full-platform.md) — full-platform decisions.
+- [`docs/operations/runbook.md`](docs/operations/runbook.md) — operations.
+- [`docs/api/README.md`](docs/api/README.md) — API conventions.
+
+**Monarch v0.1.0 — Control Plane.** Management and governance only; no offensive execution API.
