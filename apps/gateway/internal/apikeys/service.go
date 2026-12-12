@@ -151,7 +151,43 @@ func (s *Service) Authenticate(ctx context.Context, token, clientIP string) (mod
 		Roles:       []string{"api_key"},
 		Permissions: item.Scopes,
 	}
+
+	// User-owned keys are bounded by the owner's current roles. Reloading the
+	// identity on every request means a downgrade or role change takes effect
+	// immediately instead of waiting for the key to be rotated or revoked.
+	if item.UserID != nil {
+		owner, err := s.store.Identity(ctx, *item.UserID)
+		if errors.Is(err, model.ErrNotFound) {
+			return model.Identity{}, model.APIKey{}, model.ErrUnauthorized
+		}
+		if err != nil {
+			return model.Identity{}, model.APIKey{}, err
+		}
+		if !owner.User.IsActive {
+			return model.Identity{}, model.APIKey{}, model.ErrUnauthorized
+		}
+		identity.User = owner.User
+		identity.Roles = append(owner.Roles, "api_key")
+		identity.Permissions = EffectivePermissions(item.Scopes, owner.Permissions)
+	}
 	return identity, item, nil
+}
+
+// EffectivePermissions intersects the scopes granted to an API key with the
+// permissions the owner currently holds. Read-only tool discovery is available
+// to every authenticated principal, so it does not require an RBAC permission.
+func EffectivePermissions(keyScopes, ownerPermissions []string) []string {
+	granted := make(map[string]bool, len(ownerPermissions))
+	for _, permission := range ownerPermissions {
+		granted[permission] = true
+	}
+	effective := make([]string, 0, len(keyScopes))
+	for _, scope := range keyScopes {
+		if scope == "tools:read" || granted[scope] {
+			effective = append(effective, scope)
+		}
+	}
+	return effective
 }
 
 func validateCreate(in CreateInput) error {
