@@ -411,7 +411,7 @@ export function LabPage() {
           <div><CardTitle>Launch Strix scan</CardTitle><CardDescription>Target: {target || "none selected"}. Quick limits turns; standard broadens; deep is the most thorough.</CardDescription></div>
           <div className="flex gap-2">
             <Select className="w-36" value={mode} onChange={(e) => setMode(e.target.value as "quick" | "standard" | "deep")}><option value="quick">Quick</option><option value="standard">Standard</option><option value="deep">Deep</option></Select>
-            <Button size="sm" disabled={!labReady || !target || start.isPending} onClick={() => start.mutate()}>{start.isPending ? <Loader2 className="animate-spin" /> : <Play />} {labReady ? "Start Strix" : "Add LLM key"}</Button>
+            <Button size="sm" disabled={!labReady || !target || start.isPending} onClick={() => start.mutate()}>{start.isPending ? <Loader2 className="animate-spin" /> : <Play />} {targetURLs.length === 0 ? "No targets" : labReady ? "Start Strix" : "Add LLM key"}</Button>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
