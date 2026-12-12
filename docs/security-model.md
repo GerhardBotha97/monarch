@@ -59,6 +59,8 @@ The code-level checks live with the implementation:
 - `apps/gateway/internal/database/completion_integration_test.go` — worker lease fencing, concurrent
   run-log appends, report workspace isolation, login-rate windows and RLS enforcement against a
   disposable PostgreSQL database.
+- `apps/gateway/internal/apikeys/service_integration_test.go` — API-key permissions follow the
+  owner's current roles and a disabled owner invalidates the key.
 - `apps/gateway/internal/api/report_signature_test.go` — HMAC verification and replay-window checks.
 - `apps/gateway/internal/lab/target_test.go` — lab target allowlist normalization and rejection.
 - `tests/smoke/smoke.sh` — authentication, session, CSRF and API security checks.
