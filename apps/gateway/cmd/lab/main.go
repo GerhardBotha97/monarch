@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	labpkg "github.com/monarch-security/monarch/apps/gateway/internal/lab"
 )
 
 type controller struct {
@@ -29,6 +31,7 @@ type controller struct {
 	runsVolume      string
 	runsDir         string
 	target          string
+	targetPolicy    labpkg.TargetPolicy
 	artexURL        string
 	artexUser       string
 	artexPassword   string
@@ -57,6 +60,7 @@ type runStatus struct {
 	ExitCode     int             `json:"exit_code"`
 	CreatedAt    string          `json:"created_at"`
 	Mode         string          `json:"mode"`
+	Target       string          `json:"target,omitempty"`
 	Findings     json.RawMessage `json:"findings,omitempty"`
 	FindingsPath string          `json:"findings_path,omitempty"`
 	Cancelled    bool            `json:"cancelled"`
@@ -64,6 +68,17 @@ type runStatus struct {
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", "monarch-lab-controller")
+	allowedTargets := strings.Split(env("LAB_ALLOWED_TARGETS", firstNonEmpty(os.Getenv("LAB_TARGET"), "http://juice-shop:3000")), ",")
+	targetPolicy, err := labpkg.NewTargetPolicy(allowedTargets)
+	if err != nil {
+		logger.Error("invalid lab target allowlist", "error", err)
+		os.Exit(1)
+	}
+	defaultTarget, err := targetPolicy.Validate(os.Getenv("LAB_TARGET"))
+	if err != nil {
+		logger.Error("LAB_TARGET is not covered by LAB_ALLOWED_TARGETS", "error", err)
+		os.Exit(1)
+	}
 	c := &controller{
 		logger:          logger,
 		token:           env("LAB_CONTROLLER_TOKEN", "monarch-lab-development-token"),
@@ -71,7 +86,8 @@ func main() {
 		network:         env("LAB_NETWORK", "monarch-lab"),
 		runsVolume:      env("LAB_STRIX_RUNS_VOLUME", "monarch-lab-strix-runs"),
 		runsDir:         env("LAB_STRIX_RUNS_DIR", "/runs"),
-		target:          env("LAB_TARGET", "http://juice-shop:3000"),
+		target:          defaultTarget,
+		targetPolicy:    targetPolicy,
 		artexURL:        env("LAB_ARTEX_URL", "http://artex:8787"),
 		artexUser:       env("ARTEX_ADMIN_USER", "ARTEX"),
 		artexPassword:   env("ARTEX_ADMIN_PASSWORD", "monarch-lab-artex-password"),
@@ -142,18 +158,19 @@ func (c *controller) status(w http.ResponseWriter, r *http.Request) {
 	juiceOK := c.reachable(ctx, c.target)
 	artexOK := c.reachable(ctx, c.artexURL+"/api/health")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"docker":      dockerOK,
-		"strix_image": imageOK,
-		"strix_llm":   c.strixLLM != "",
-		"llm_key":     c.llmAPIKey != "",
-		"strix_ready": dockerOK && imageOK && c.strixLLM != "" && c.llmAPIKey != "" && juiceOK,
-		"juice_shop":  juiceOK,
-		"artex":       artexOK,
-		"target":      c.target,
-		"network":     c.network,
-		"artex_url":   c.artexURL,
-		"llm_model":   c.strixLLM,
-		"llm_base":    c.llmAPIBase,
+		"docker":          dockerOK,
+		"strix_image":     imageOK,
+		"strix_llm":       c.strixLLM != "",
+		"llm_key":         c.llmAPIKey != "",
+		"strix_ready":     dockerOK && imageOK && c.strixLLM != "" && c.llmAPIKey != "" && juiceOK,
+		"juice_shop":      juiceOK,
+		"artex":           artexOK,
+		"target":          c.target,
+		"allowed_targets": c.targetPolicy.Targets(),
+		"network":         c.network,
+		"artex_url":       c.artexURL,
+		"llm_model":       c.strixLLM,
+		"llm_base":        c.llmAPIBase,
 	})
 }
 
@@ -164,6 +181,7 @@ type llmOverride struct {
 }
 
 type startRequest struct {
+	Target          string   `json:"target"`
 	Mode            string   `json:"mode"`
 	MaxTurns        int      `json:"max_turns"`
 	MaxBudget       float64  `json:"max_budget"`
@@ -237,6 +255,11 @@ func (c *controller) startRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
 		return
 	}
+	target, err := c.targetPolicy.Validate(request.Target)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	mode := strings.ToLower(strings.TrimSpace(request.Mode))
 	if mode == "" {
 		mode = "quick"
@@ -301,6 +324,7 @@ func (c *controller) startRun(w http.ResponseWriter, r *http.Request) {
 		"run", "-d", "--name", name,
 		"--label", "monarch.lab.tool=strix", "--label", "monarch.lab.run=" + id,
 		"--label", "monarch.lab.mode=" + mode,
+		"--label", "monarch.lab.target=" + target,
 		"--network", c.network,
 		"--memory", "2g", "--cpus", "2", "--pids-limit", "1000",
 		"--security-opt", "no-new-privileges",
@@ -323,7 +347,7 @@ func (c *controller) startRun(w http.ResponseWriter, r *http.Request) {
 		"-e", "STRIX_SANDBOX_CPUS=2",
 		"-e", "STRIX_SANDBOX_PIDS_LIMIT=512",
 		c.image,
-		"-n", "--target", c.target,
+		"-n", "--target", target,
 		"--scan-mode", mode,
 		"--max-turns", strconv.Itoa(maxTurns),
 		"--fail-on", failOn,
@@ -341,11 +365,11 @@ func (c *controller) startRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to start Strix: " + strings.TrimSpace(output)})
 		return
 	}
-	c.logger.Info("Strix lab run started", "run_id", id, "mode", mode, "target", c.target, "model", strixModel(llm.Model),
+	c.logger.Info("Strix lab run started", "run_id", id, "mode", mode, "target", target, "model", strixModel(llm.Model),
 		"max_turns", maxTurns, "max_budget", request.MaxBudget, "fail_on", failOn,
 		"instruction_len", len(instruction), "skills", len(skills),
 		"llm_timeout", c.strixTimeout, "disable_streaming", c.strixNoStream)
-	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "container": name, "mode": mode, "target": c.target})
+	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "container": name, "mode": mode, "target": target})
 }
 
 func (c *controller) listRuns(w http.ResponseWriter, r *http.Request) {
@@ -492,6 +516,9 @@ func (c *controller) inspect(ctx context.Context, id string) runStatus {
 	status.CreatedAt = data[0].Created
 	if mode := data[0].Config.Labels["monarch.lab.mode"]; mode != "" {
 		status.Mode = mode
+	}
+	if target := data[0].Config.Labels["monarch.lab.target"]; target != "" {
+		status.Target = target
 	}
 	status.Cancelled = fileExists(filepath.Join(c.runsDir, id, "monarch-cancelled"))
 	if findings, path, err := c.readFindings(id); err == nil {

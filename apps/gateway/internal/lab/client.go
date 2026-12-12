@@ -30,6 +30,8 @@ type Status struct {
 	ArtexURL   string `json:"artex_url"`
 	LLMModel   string `json:"llm_model"`
 	LLMBase    string `json:"llm_base"`
+	// AllowedTargets is the operator-configured lab target allowlist.
+	AllowedTargets []string `json:"allowed_targets,omitempty"`
 }
 
 type Run struct {
@@ -69,6 +71,7 @@ type LLMCredentials struct {
 
 // StrixOptions are the validated, allowlisted CLI options exposed by the Lab UI.
 type StrixOptions struct {
+	Target      string   `json:"target,omitempty"`
 	Mode        string   `json:"mode"`
 	MaxTurns    int      `json:"max_turns,omitempty"`
 	MaxBudget   float64  `json:"max_budget,omitempty"`
@@ -79,6 +82,7 @@ type StrixOptions struct {
 
 // ArtexOptions are the task-level options exposed by the Lab UI.
 type ArtexOptions struct {
+	Target          string `json:"target,omitempty"`
 	TimeoutSeconds  int    `json:"timeout_seconds,omitempty"`
 	Turbo           *bool  `json:"turbo,omitempty"`
 	CoverageEnabled *bool  `json:"coverage_enabled,omitempty"`

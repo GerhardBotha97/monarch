@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	labpkg "github.com/monarch-security/monarch/apps/gateway/internal/lab"
 )
 
 type artexTask struct {
@@ -124,6 +126,11 @@ func (c *controller) startArtexRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
 		return
 	}
+	target, err := c.targetPolicy.Validate(request.Target)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	llm := c.resolveLLM(request.override())
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Second)
 	defer cancel()
@@ -140,7 +147,7 @@ func (c *controller) startArtexRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "cannot configure the Artex LLM: " + err.Error()})
 		return
 	}
-	taskID, err := c.createArtexTask(ctx, token, request)
+	taskID, err := c.createArtexTask(ctx, token, request, target)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -150,19 +157,20 @@ func (c *controller) startArtexRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
-	scope := map[string]string{"kind": "cidr", "value": cidr, "reason": "Monarch lab OWASP Juice Shop fixture"}
+	scope := map[string]string{"kind": "cidr", "value": cidr, "reason": "Monarch lab network"}
 	if err := c.artexJSON(ctx, token, http.MethodPost, "/api/tasks/"+taskID+"/scope", scope, &map[string]any{}); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "task created but scope approval failed: " + err.Error()})
 		return
 	}
-	hostScope := map[string]string{"kind": "subdomain", "value": "juice-shop", "reason": "Monarch lab OWASP Juice Shop fixture hostname"}
-	if err := c.artexJSON(ctx, token, http.MethodPost, "/api/tasks/"+taskID+"/scope", hostScope, &map[string]any{}); err != nil {
-		c.logger.Warn("Artex hostname scope approval failed", "task_id", taskID, "error", err)
+	if targetScope := labpkg.ScopeForTarget(target); targetScope != nil {
+		if err := c.artexJSON(ctx, token, http.MethodPost, "/api/tasks/"+taskID+"/scope", targetScope, &map[string]any{}); err != nil {
+			c.logger.Warn("Artex target scope approval failed", "task_id", taskID, "target", target, "error", err)
+		}
 	}
-	c.logger.Info("Artex lab task started", "task_id", taskID, "scope", cidr, "model", llm.Model,
+	c.logger.Info("Artex lab task started", "task_id", taskID, "scope", cidr, "target", target, "model", llm.Model,
 		"timeout_seconds", request.TimeoutSeconds, "task_mode", request.TaskMode)
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"id": taskID, "status": "created", "target": c.target, "scope": cidr,
+		"id": taskID, "status": "created", "target": target, "scope": cidr,
 		"console_url": c.artexURL,
 	})
 }
@@ -227,7 +235,7 @@ func (c *controller) configureArtexLLM(ctx context.Context, token string, llm ll
 	return nil
 }
 
-func (c *controller) createArtexTask(ctx context.Context, token string, request startRequest) (string, error) {
+func (c *controller) createArtexTask(ctx context.Context, token string, request startRequest, target string) (string, error) {
 	timeout := request.TimeoutSeconds
 	if timeout == 0 {
 		timeout = 900
@@ -269,9 +277,9 @@ func (c *controller) createArtexTask(ctx context.Context, token string, request 
 		planQuiet = *request.PlanQuietMode
 	}
 	payload := map[string]any{
-		"name":        "Monarch lab — Juice Shop",
-		"description": "Authorized local lab assessment of OWASP Juice Shop",
-		"goal":        "Assess the local OWASP Juice Shop fixture at http://juice-shop:3000. Identify and validate vulnerabilities, record findings and stop after a bounded assessment. Do not contact any other host. Prefer short, bounded probes and keep individual commands under two minutes.",
+		"name":        "Monarch lab — authorized target",
+		"description": "Authorized lab assessment of " + target,
+		"goal":        "Assess the authorized target at " + target + ". Identify and validate vulnerabilities, record findings and stop after a bounded assessment. Do not contact any other host. Prefer short, bounded probes and keep individual commands under two minutes.",
 		"target_gate": false,
 		"turbo":       turbo,
 		// Use the normal plan-then-execute flow. A seed intent is capped at 20%

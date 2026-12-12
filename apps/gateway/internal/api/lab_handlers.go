@@ -20,7 +20,7 @@ func (s *Server) labStatus(w http.ResponseWriter, r *http.Request) {
 		s.logger.Warn("cannot read lab LLM settings", "error", err)
 	}
 	if !s.cfg.LabEnabled || s.lab == nil {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"enabled": false, "juice_shop_url": s.cfg.JuiceShopURL, "artex_url": s.cfg.ArtexURL, "llm": labLLMView(settings, false, "", "")})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"enabled": false, "juice_shop_url": s.cfg.JuiceShopURL, "artex_url": s.cfg.ArtexURL, "allowed_targets": s.cfg.LabAllowedTargets, "llm": labLLMView(settings, false, "", "")})
 		return
 	}
 	status, err := s.lab.Status(r.Context())
@@ -28,17 +28,22 @@ func (s *Server) labStatus(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
 			"enabled": true, "controller": false, "error": "lab controller is not running",
 			"juice_shop_url": s.cfg.JuiceShopURL, "artex_url": s.cfg.ArtexURL,
-			"llm": labLLMView(settings, false, "", ""),
+			"allowed_targets": s.cfg.LabAllowedTargets,
+			"llm":             labLLMView(settings, false, "", ""),
 		})
 		return
 	}
 	envKey := status.LLMKey
 	status.LLMKey = status.LLMKey || settings.APIKeyCiphertext != ""
 	status.StrixReady = status.Docker && status.StrixImage && status.StrixLLM && status.LLMKey && status.JuiceShop
+	if len(status.AllowedTargets) == 0 {
+		status.AllowedTargets = s.cfg.LabAllowedTargets
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"enabled": true, "controller": true, "controller_status": status,
 		"juice_shop_url": s.cfg.JuiceShopURL, "artex_url": s.cfg.ArtexURL,
-		"llm": labLLMView(settings, envKey, status.LLMModel, status.LLMBase),
+		"allowed_targets": s.cfg.LabAllowedTargets,
+		"llm":             labLLMView(settings, envKey, status.LLMModel, status.LLMBase),
 	})
 }
 
@@ -193,6 +198,7 @@ func (s *Server) labStartStrix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
+		Target      string   `json:"target"`
 		Mode        string   `json:"mode"`
 		MaxTurns    int      `json:"max_turns"`
 		MaxBudget   float64  `json:"max_budget"`
@@ -202,6 +208,11 @@ func (s *Server) labStartStrix(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := httpx.DecodeJSON(w, r, &request); err != nil {
 		httpx.WriteError(w, r, err)
+		return
+	}
+	target, err := lab.ValidateTarget(request.Target, s.cfg.LabAllowedTargets)
+	if err != nil {
+		httpx.WriteError(w, r, httpx.NewValidationError("%s", err.Error()))
 		return
 	}
 	mode := strings.ToLower(strings.TrimSpace(request.Mode))
@@ -220,6 +231,7 @@ func (s *Server) labStartStrix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	run, err := s.lab.Start(r.Context(), lab.StrixOptions{
+		Target:      target,
 		Mode:        mode,
 		MaxTurns:    request.MaxTurns,
 		MaxBudget:   request.MaxBudget,
@@ -231,11 +243,11 @@ func (s *Server) labStartStrix(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusBadGateway, "urn:monarch:errors:lab", "Lab controller error", err.Error())
 		return
 	}
-	target := run.Target
-	if target == "" {
-		target = "http://juice-shop:3000"
+	runTarget := run.Target
+	if runTarget == "" {
+		runTarget = target
 	}
-	dbRun, err := s.store.CreateLabRun(r.Context(), s.auth.Workspace().ID, &engagement.ID, "strix", run.ID, target, mode, nil, actor)
+	dbRun, err := s.store.CreateLabRun(r.Context(), s.auth.Workspace().ID, &engagement.ID, "strix", run.ID, runTarget, mode, nil, actor)
 	if err != nil {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		_, _ = s.lab.Cancel(cleanupCtx, run.ID)
@@ -385,6 +397,12 @@ func (s *Server) labStartArtex(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	target, err := lab.ValidateTarget(options.Target, s.cfg.LabAllowedTargets)
+	if err != nil {
+		httpx.WriteError(w, r, httpx.NewValidationError("%s", err.Error()))
+		return
+	}
+	options.Target = target
 	credentials, err := s.labCredentials(r.Context())
 	if err != nil {
 		httpx.WriteError(w, r, err)
@@ -406,7 +424,11 @@ func (s *Server) labStartArtex(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusBadGateway, "urn:monarch:errors:lab", "Artex controller error", "The Artex task response did not include an id.")
 		return
 	}
-	dbRun, err := s.store.CreateLabRun(r.Context(), s.auth.Workspace().ID, &engagement.ID, "artex", artexRunKey(taskID), "http://juice-shop:3000", "artex", map[string]any{"artex_task_id": taskID}, actor)
+	runTarget := run.Target
+	if runTarget == "" {
+		runTarget = target
+	}
+	dbRun, err := s.store.CreateLabRun(r.Context(), s.auth.Workspace().ID, &engagement.ID, "artex", artexRunKey(taskID), runTarget, "artex", map[string]any{"artex_task_id": taskID}, actor)
 	if err != nil {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		_, _ = s.lab.CancelArtex(cleanupCtx, taskID)

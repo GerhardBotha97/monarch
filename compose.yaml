@@ -89,6 +89,7 @@ services:
       MONARCH_LAB_CONTROLLER_TOKEN: ${MONARCH_LAB_CONTROLLER_TOKEN:-monarch-lab-development-token}
       MONARCH_LAB_JUICE_SHOP_URL: ${MONARCH_LAB_JUICE_SHOP_URL:-http://localhost:3001}
       MONARCH_LAB_ARTEX_URL: ${MONARCH_LAB_ARTEX_URL:-http://localhost:8787}
+      MONARCH_LAB_ALLOWED_TARGETS: ${MONARCH_LAB_ALLOWED_TARGETS:-http://juice-shop:3000}
     depends_on:
       db:
         condition: service_healthy
@@ -214,7 +215,8 @@ services:
       LAB_NETWORK: monarch-lab
       LAB_STRIX_RUNS_VOLUME: monarch-lab-strix-runs
       LAB_STRIX_RUNS_DIR: /runs
-      LAB_TARGET: http://juice-shop:3000
+      LAB_TARGET: ${LAB_TARGET:-http://juice-shop:3000}
+      LAB_ALLOWED_TARGETS: ${MONARCH_LAB_ALLOWED_TARGETS:-http://juice-shop:3000}
       LAB_ARTEX_URL: http://artex:8787
       STRIX_LLM: ${STRIX_LLM:-openai/deepseek-v4.1-flash}
       LLM_API_KEY: ${LLM_API_KEY:-}

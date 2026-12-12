@@ -48,6 +48,7 @@ type Config struct {
 	LabControllerToken  string
 	JuiceShopURL        string
 	ArtexURL            string
+	LabAllowedTargets   []string
 	OIDC                OIDCConfig
 	SMTP                SMTPConfig
 }
@@ -89,6 +90,7 @@ func Load() (Config, error) {
 		LabControllerToken:  getenv("MONARCH_LAB_CONTROLLER_TOKEN", "monarch-lab-development-token"),
 		JuiceShopURL:        getenv("MONARCH_LAB_JUICE_SHOP_URL", "http://localhost:3001"),
 		ArtexURL:            getenv("MONARCH_LAB_ARTEX_URL", "http://localhost:8787"),
+		LabAllowedTargets:   splitList(getenv("MONARCH_LAB_ALLOWED_TARGETS", "http://juice-shop:3000")),
 		OIDC: OIDCConfig{
 			Issuer:       os.Getenv("MONARCH_OIDC_ISSUER"),
 			ClientID:     os.Getenv("MONARCH_OIDC_CLIENT_ID"),

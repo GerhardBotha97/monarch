@@ -26,6 +26,7 @@ export function LabPage() {
   const { can } = useAuth();
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<"quick" | "standard" | "deep">("quick");
+  const [target, setTarget] = useState("");
   const [selected, setSelected] = useState<string | null>(null);
   const [logs, setLogs] = useState<string[]>([]);
   const [streamState, setStreamState] = useState<"idle" | "connecting" | "live" | "closed" | "error">("idle");
@@ -52,6 +53,7 @@ export function LabPage() {
   const artexRuns = useQuery({ queryKey: ["lab-artex-runs"], queryFn: listArtexRuns, enabled: status.data?.controller === true && status.data?.controller_status?.artex === true, refetchInterval: 8000 });
   const start = useMutation({
     mutationFn: () => startStrixRun(mode, {
+      target,
       max_turns: maxTurns.trim() ? Number(maxTurns) : undefined,
       max_budget: maxBudget.trim() ? Number(maxBudget) : undefined,
       fail_on: failOn,
@@ -71,6 +73,7 @@ export function LabPage() {
   });
   const startArtex = useMutation({
     mutationFn: () => startArtexRun({
+      target,
       timeout_seconds: artexTimeout.trim() ? Number(artexTimeout) : 900,
       turbo: artexTurbo,
       coverage_enabled: artexCoverage,
@@ -124,6 +127,14 @@ export function LabPage() {
   const selectedRun = useMemo(() => runs.data?.runs.find((run) => run.id === selected) ?? null, [runs.data, selected]);
 
   useEffect(() => {
+    if (target) return;
+    const options = status.data?.allowed_targets ?? [];
+    if (options.length) {
+      setTarget(status.data?.controller_status?.target ?? options[0]);
+    }
+  }, [status.data, target]);
+
+  useEffect(() => {
     if (llmLoaded || !status.data) return;
     const config = status.data.llm;
     if (!config) return;
@@ -156,6 +167,7 @@ export function LabPage() {
   const controller = status.data?.controller_status;
   const labReady = status.data?.controller === true && controller?.strix_ready === true;
   const llm = status.data?.llm;
+  const targets = status.data?.allowed_targets ?? [];
   const canManageLLM = can("settings:manage");
   const defaultTurns = mode === "quick" ? 150 : mode === "standard" ? 300 : 500;
 
@@ -164,15 +176,33 @@ export function LabPage() {
       <PageHeader
         eyebrow="Lab"
         title="Adversarial Lab"
-        description="Run Strix against the bundled OWASP Juice Shop fixture. The target is fixed; no arbitrary URLs or commands are accepted."
+        description="Run Strix and Artex against operator-approved lab targets. Arbitrary URLs and commands are rejected by the controller allowlist."
         actions={<><Button variant="outline" size="sm" onClick={() => { void status.refetch(); void runs.refetch(); }}><RefreshCw /> Refresh</Button>{status.data?.juice_shop_url ? <a href={status.data.juice_shop_url} target="_blank" rel="noreferrer"><Button variant="outline" size="sm"><ExternalLink /> Juice Shop</Button></a> : null}</>}
       />
 
       <Alert variant="warning" title="Lab-only profile">
         Strix and Artex require Docker socket access to create sandbox containers. They are isolated
-        behind the lab Compose profile and must never be enabled in production. Only the local Juice
-        Shop target is used. Start the lab stack with <code className="font-mono">make lab-up</code>.
+        behind the lab Compose profile and must never be enabled in production. Targets are limited to
+        the operator-configured allowlist; only use hosts you are authorized to test. Start the lab
+        stack with <code className="font-mono">make lab-up</code>.
       </Alert>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Target</CardTitle>
+          <CardDescription>Configured with <code className="font-mono">MONARCH_LAB_ALLOWED_TARGETS</code>. The controller rejects anything else, including URL credentials, queries and fragments.</CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 md:grid-cols-2">
+          <Field label="Assessment target" hint={targets.length ? "Select an approved origin." : "No targets are configured; launches are disabled."}>
+            <Select value={target} onChange={(event) => setTarget(event.target.value)} disabled={!targets.length}>
+              {targets.length ? targets.map((value) => <option key={value} value={value}>{value}</option>) : <option value="">No approved targets</option>}
+            </Select>
+          </Field>
+          <div className="flex items-end pb-1 text-[11px] text-zinc-500">
+            {targets.length > 1 ? `${targets.length} approved targets.` : "Add more targets to MONARCH_LAB_ALLOWED_TARGETS to scan another lab fixture."}
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
@@ -235,7 +265,7 @@ export function LabPage() {
           </CardContent>
         </Card>
         <Card>
-          <CardHeader><CardTitle className="flex items-center gap-2"><Terminal className="size-4 text-amber-300" /> Strix</CardTitle><CardDescription>Autonomous scan against Juice Shop.</CardDescription></CardHeader>
+          <CardHeader><CardTitle className="flex items-center gap-2"><Terminal className="size-4 text-amber-300" /> Strix</CardTitle><CardDescription>Autonomous scan against the selected target.</CardDescription></CardHeader>
           <CardContent className="space-y-3">
             <StatusLine label="Controller" value={status.data?.controller ? "running" : "offline"} good={status.data?.controller} />
             <StatusLine label="Image" value={controller?.strix_image ? "built" : "missing"} good={controller?.strix_image} />
@@ -246,10 +276,10 @@ export function LabPage() {
           <CardHeader><CardTitle className="flex items-center gap-2"><ShieldAlert className="size-4 text-amber-300" /> Artex</CardTitle><CardDescription>Separate lab console and task runner.</CardDescription></CardHeader>
           <CardContent className="space-y-3">
             <StatusLine label="Health" value={controller?.artex ? "reachable" : "not started"} good={controller?.artex} />
-            <p className="text-[11px] leading-relaxed text-zinc-500">Target is fixed to <span className="font-mono">http://juice-shop:3000</span> and the task scope is approved automatically for the lab network.</p>
+            <p className="text-[11px] leading-relaxed text-zinc-500">The task scope is approved automatically for the lab network and the selected target host (<span className="font-mono">{target || "no target"}</span>).</p>
             <p className="text-[10px] leading-relaxed text-zinc-600">Console login: <span className="font-mono">ARTEX</span> / password from <span className="font-mono">ARTEX_ADMIN_PASSWORD</span>.</p>
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" disabled={!controller?.artex || !llm?.configured || startArtex.isPending} onClick={() => startArtex.mutate()}>{startArtex.isPending ? <Loader2 className="animate-spin" /> : <Play />} Start Artex</Button>
+              <Button size="sm" disabled={!controller?.artex || !llm?.configured || !target || startArtex.isPending} onClick={() => startArtex.mutate()}>{startArtex.isPending ? <Loader2 className="animate-spin" /> : <Play />} Start Artex</Button>
               {status.data?.artex_url ? <a href={status.data.artex_url} target="_blank" rel="noreferrer"><Button variant="outline" size="sm"><ExternalLink /> Console</Button></a> : null}
             </div>
             <details className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2">
@@ -298,10 +328,10 @@ export function LabPage() {
 
       <Card>
         <CardHeader className="flex-row items-end justify-between space-y-0">
-          <div><CardTitle>Launch Strix scan</CardTitle><CardDescription>Fixed target: {controller?.target ?? "http://juice-shop:3000"}. Quick limits turns; standard broadens; deep is the most thorough.</CardDescription></div>
+          <div><CardTitle>Launch Strix scan</CardTitle><CardDescription>Target: {target || "none selected"}. Quick limits turns; standard broadens; deep is the most thorough.</CardDescription></div>
           <div className="flex gap-2">
             <Select className="w-36" value={mode} onChange={(e) => setMode(e.target.value as "quick" | "standard" | "deep")}><option value="quick">Quick</option><option value="standard">Standard</option><option value="deep">Deep</option></Select>
-            <Button size="sm" disabled={!labReady || start.isPending} onClick={() => start.mutate()}>{start.isPending ? <Loader2 className="animate-spin" /> : <Play />} {labReady ? "Start Strix" : "Add LLM key"}</Button>
+            <Button size="sm" disabled={!labReady || !target || start.isPending} onClick={() => start.mutate()}>{start.isPending ? <Loader2 className="animate-spin" /> : <Play />} {labReady ? "Start Strix" : "Add LLM key"}</Button>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">

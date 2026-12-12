@@ -1217,13 +1217,14 @@ paths:
     post:
       tags: [Lab]
       operationId: startLabStrixRun
-      summary: Start a predefined Strix scan against the fixed Juice Shop target
+      summary: Start a Strix scan against an approved lab target
       requestBody:
         content:
           application/json:
             schema:
               type: object
               properties:
+                target: { type: string, description: "Must match MONARCH_LAB_ALLOWED_TARGETS; empty selects the default." }
                 mode: { type: string, enum: [quick, standard, deep] }
                 max_turns: { type: integer, minimum: 1, maximum: 1000 }
                 max_budget: { type: number, minimum: 0, maximum: 1000 }
@@ -1343,13 +1344,14 @@ paths:
     post:
       tags: [Lab]
       operationId: startLabArtexRun
-      summary: Queue an Artex task against the fixed Juice Shop target
+      summary: Queue an Artex task against an approved lab target
       requestBody:
         content:
           application/json:
             schema:
               type: object
               properties:
+                target: { type: string, description: "Must match MONARCH_LAB_ALLOWED_TARGETS; empty selects the default." }
                 timeout_seconds: { type: integer, minimum: 60, maximum: 3600 }
                 turbo: { type: boolean }
                 coverage_enabled: { type: boolean }
@@ -2311,6 +2313,9 @@ components:
         controller: { type: boolean }
         juice_shop_url: { type: string }
         artex_url: { type: string }
+        allowed_targets:
+          type: array
+          items: { type: string }
         error: { type: string }
         llm: { $ref: "#/components/schemas/LabLLMConfig" }
         controller_status:

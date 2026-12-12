@@ -287,6 +287,7 @@ export type LabStatus = {
     juice_shop: boolean;
     artex: boolean;
     target: string;
+    allowed_targets?: string[];
     network: string;
     artex_url: string;
     llm_model?: string;
@@ -294,6 +295,7 @@ export type LabStatus = {
   };
   juice_shop_url: string;
   artex_url: string;
+  allowed_targets?: string[];
   llm?: LabLLMConfig;
   error?: string;
 };
@@ -312,6 +314,7 @@ export type LabArtexRun = {
 };
 
 export type StrixAdvancedOptions = {
+  target?: string;
   max_turns?: number;
   max_budget?: number;
   fail_on?: string;
@@ -320,6 +323,7 @@ export type StrixAdvancedOptions = {
 };
 
 export type ArtexAdvancedOptions = {
+  target?: string;
   timeout_seconds?: number;
   turbo?: boolean;
   coverage_enabled?: boolean;
