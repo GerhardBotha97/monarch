@@ -1,6 +1,6 @@
 # Deploying Monarch
 
-This guide covers a self-hosted Monarch deployment. Monarch is a **private preview**, not
+This guide covers a self-hosted Monarch deployment. Monarch is a **public preview**, not
 production-ready; use it for trusted users and isolated environments. The reference deployment is a
 single Docker Compose host. Kubernetes manifests are included, but they have not been cluster-tested
 here.
@@ -260,7 +260,7 @@ runtime lab credentials; losing it makes those values unrecoverable even if the 
 ```bash
 make backup
 git fetch --tags
-git checkout <tag>   # e.g. v0.1.0
+git checkout <tag>   # e.g. the latest release tag
 # review .env.example for new or renamed settings
 make up
 docker compose ps
@@ -397,7 +397,7 @@ For deeper procedures, see [`docs/operations/runbook.md`](docs/operations/runboo
 
 ## 11. Known limitations
 
-Monarch is a private preview. Do not treat the default stack as a hardened production appliance.
+Monarch is a public preview. Do not treat the default stack as a hardened production appliance.
 
 - PostgreSQL row-level security is not implemented; workspace isolation is application-enforced.
 - Login rate limiting is per gateway instance, not distributed.

@@ -73,7 +73,7 @@ All notable changes to Monarch are documented here. The format follows
 
 ### Known limitations
 
-- Private preview; not production-ready.
+- Public preview; not production-ready.
 - The lab profile requires Docker socket access and must not be exposed to untrusted users.
 - Artex 0.7.1 can pause a task if a single sandbox command outlives the current run budget; the lab
   flow uses the planner and bounded-command guidance to reduce this.

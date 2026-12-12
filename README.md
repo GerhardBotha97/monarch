@@ -5,7 +5,7 @@
 
 **Modular security-tooling control plane — v0.1.0**
 
-> **Status: private preview.** This is a lab/demo control plane, not production-ready. The optional
+> **Status: public preview.** This is a lab/demo control plane, not production-ready. The optional
 > lab profile requires Docker socket access and must not be exposed to untrusted users. See
 > [Known limitations](#known-limitations).
 
@@ -53,7 +53,7 @@ profile runs Strix and Artex only against the fixed local OWASP Juice Shop fixtu
 | Advanced Strix CLI and Artex task options | ✅ (server-validated) |
 | Backup/restore runbook and scripts | ✅ |
 
-See [Known limitations](#known-limitations) for the remaining gaps. This is a private preview, not a
+See [Known limitations](#known-limitations) for the remaining gaps. This is a public preview, not a
 production release.
 
 ---
@@ -212,6 +212,18 @@ The lab profile creates the `monarch-lab` network shared by Juice Shop, the Stri
 task proxies. Docker socket mounts exist only in `lab-controller`, the Strix CLI container it launches,
 and `artex-runner`; the default gateway/database/web containers remain socket-free.
 
+## Third-party components
+
+The MIT license covers Monarch's own code. The optional lab profile pulls third-party projects that
+keep their own licenses:
+
+- [Strix](https://github.com/usestrix/strix) — Apache-2.0.
+- [Artex](https://github.com/BaaRai/ARTEX) — AGPL-3.0.
+- [OWASP Juice Shop](https://github.com/juice-shop/juice-shop) — MIT.
+- Decepticon is registered as an external tool with an unverified upstream license.
+
+Review each upstream project's license before redistribution or commercial use.
+
 ---
 
 ## Architecture
@@ -311,7 +323,7 @@ lifecycle changes and version registrations are audited in the same transaction.
 
 ## Known limitations
 
-Monarch is a **private preview**, not production-ready.
+Monarch is a **public preview**, not production-ready.
 
 - The lab profile is lab-only. It mounts the Docker socket, runs intentionally vulnerable Juice Shop
   and must never be exposed to untrusted users.

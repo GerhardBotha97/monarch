@@ -1,12 +1,12 @@
 # Contributing to Monarch
 
-Thanks for taking the time to contribute. Monarch is a private preview; small, focused changes with
+Thanks for taking the time to contribute. Monarch is a public preview; small, focused changes with
 clear tests are the easiest to review.
 
 ## Prerequisites
 
 - Docker with Compose v2
-- Go **1.26+** for gateway work
+- Go **1.27.5+** for gateway work
 - Node **24.18.0** and npm for web work (see `.nvmrc`)
 - `golangci-lint` for Go linting
 

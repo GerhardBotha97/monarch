@@ -28,7 +28,7 @@ We aim to acknowledge reports within **3 business days** and provide a remediati
 
 ## Scope and known boundaries
 
-- Monarch is a **private preview / lab control plane**, not production-ready. See the repository
+- Monarch is a **public preview / lab control plane**, not production-ready. See the repository
   README for the current limitations.
 - The optional lab profile intentionally mounts the Docker socket and runs intentionally vulnerable
   OWASP Juice Shop. That isolation is a lab-only design choice, not a Monarch vulnerability.
@@ -41,7 +41,8 @@ We aim to acknowledge reports within **3 business days** and provide a remediati
 
 ## Security expectations for deployments
 
-- Use TLS for the public origin and verified TLS for PostgreSQL.
+- Use TLS for the public origin. If PostgreSQL is not on a trusted private network, configure verified
+  TLS for the database connection.
 - Replace all development secrets and bootstrap credentials.
 - Keep the lab profile disabled outside an isolated local environment.
 - Enforce administrator MFA and review the audit log.
