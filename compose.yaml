@@ -33,6 +33,7 @@ services:
     command: ["up"]
     environment:
       MONARCH_DATABASE_URL: postgres://${POSTGRES_USER:-monarch}:${POSTGRES_PASSWORD:-monarch}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
+      MONARCH_RUNTIME_PASSWORD: ${MONARCH_RUNTIME_PASSWORD:-monarch-runtime-development-password}
       MIGRATIONS_DIR: /migrations
     depends_on:
       db:
@@ -59,7 +60,7 @@ services:
       MONARCH_HTTP_PORT: "8080"
       MONARCH_PUBLIC_ORIGIN: ${MONARCH_PROXY_ORIGIN:-http://localhost:${MONARCH_PROXY_PORT:-8088}}
       MONARCH_LOG_LEVEL: ${MONARCH_LOG_LEVEL:-info}
-      MONARCH_DATABASE_URL: postgres://${POSTGRES_USER:-monarch}:${POSTGRES_PASSWORD:-monarch}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
+      MONARCH_RUNTIME_DATABASE_URL: postgres://monarch_runtime:${MONARCH_RUNTIME_PASSWORD:-monarch-runtime-development-password}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
       MONARCH_MANIFESTS_DIR: /manifests
       MONARCH_BOOTSTRAP_ADMIN_EMAIL: ${MONARCH_BOOTSTRAP_ADMIN_EMAIL:-admin@monarch.local}
       MONARCH_BOOTSTRAP_ADMIN_PASSWORD: ${MONARCH_BOOTSTRAP_ADMIN_PASSWORD:-monarch-dev-password-change-me}
@@ -121,7 +122,7 @@ services:
     environment:
       MONARCH_ENV: ${MONARCH_ENV:-development}
       TZ: UTC
-      MONARCH_DATABASE_URL: postgres://${POSTGRES_USER:-monarch}:${POSTGRES_PASSWORD:-monarch}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
+      MONARCH_RUNTIME_DATABASE_URL: postgres://monarch_runtime:${MONARCH_RUNTIME_PASSWORD:-monarch-runtime-development-password}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
       MONARCH_LOG_LEVEL: ${MONARCH_LOG_LEVEL:-info}
       MONARCH_WORKER_NAME: ${MONARCH_WORKER_NAME:-monarch-worker-1}
       MONARCH_WORKER_CONCURRENCY: ${MONARCH_WORKER_CONCURRENCY:-4}

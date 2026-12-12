@@ -29,6 +29,7 @@ func (s *Store) CleanupRetention(ctx context.Context) (RetentionResult, error) {
 		ids = append(ids, id)
 	}
 	for _, workspaceID := range ids {
+		ctx = WithWorkspace(ctx, workspaceID)
 		runDays := s.IntSetting(ctx, workspaceID, "retention.run_days", 365)
 		logDays := s.IntSetting(ctx, workspaceID, "retention.log_days", 90)
 		reportDays := s.IntSetting(ctx, workspaceID, "retention.report_days", 365)
@@ -74,10 +75,11 @@ func (s *Store) CleanupRetention(ctx context.Context) (RetentionResult, error) {
 			return result, fmt.Errorf("delete expired sessions: %w", err)
 		}
 		result.Sessions += tag.RowsAffected()
+
+		_, _ = s.pool.Exec(ctx, `DELETE FROM oidc_states WHERE workspace_id = $1::uuid AND expires_at < now() - interval '1 day'`, workspaceID)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM mfa_challenges WHERE user_id IN (SELECT id FROM users WHERE workspace_id = $1::uuid) AND (expires_at < now() - interval '1 day' OR consumed_at < now() - interval '1 day')`, workspaceID)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM api_key_rate_windows WHERE api_key_id IN (SELECT id FROM api_keys WHERE workspace_id = $1::uuid) AND window_start < now() - interval '1 hour'`, workspaceID)
+		_, _ = s.pool.Exec(ctx, `DELETE FROM login_rate_windows WHERE workspace_id = $1::uuid AND window_start < now() - interval '1 hour'`, workspaceID)
 	}
-	_, _ = s.pool.Exec(ctx, `DELETE FROM oidc_states WHERE expires_at < now() - interval '1 day'`)
-	_, _ = s.pool.Exec(ctx, `DELETE FROM mfa_challenges WHERE expires_at < now() - interval '1 day' OR consumed_at < now() - interval '1 day'`)
-	_, _ = s.pool.Exec(ctx, `DELETE FROM api_key_rate_windows WHERE window_start < now() - interval '1 hour'`)
-	_, _ = s.pool.Exec(ctx, `DELETE FROM login_rate_windows WHERE window_start < now() - interval '1 hour'`)
 	return result, nil
 }

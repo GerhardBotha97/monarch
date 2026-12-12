@@ -14,7 +14,35 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
+type workspaceContextKey struct{}
+
+// WithWorkspace marks the PostgreSQL session with the tenant used by row-level
+// security policies. Every request or background job must carry it before the
+// first database call.
+func WithWorkspace(ctx context.Context, workspaceID string) context.Context {
+	return context.WithValue(ctx, workspaceContextKey{}, workspaceID)
+}
+
+func WorkspaceFrom(ctx context.Context) string {
+	value, _ := ctx.Value(workspaceContextKey{}).(string)
+	return value
+}
+
+// Open opens a pool without assuming a runtime role. Migrations and tests use
+// it; the gateway and worker use OpenRuntime.
 func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	return open(ctx, dsn, "")
+}
+
+// OpenRuntime opens a pool that assumes a non-owner role on every connection.
+// RLS policies are enforced for that role and the workspace GUC is supplied
+// from the context of each acquisition. Passing an empty role is useful when a
+// dedicated runtime login already connects as the non-owner role.
+func OpenRuntime(ctx context.Context, dsn, role string) (*pgxpool.Pool, error) {
+	return open(ctx, dsn, role)
+}
+
+func open(ctx context.Context, dsn, role string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse database URL: %w", err)
@@ -24,6 +52,20 @@ func Open(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	cfg.MaxConnLifetime = time.Hour
 	cfg.MaxConnIdleTime = 30 * time.Minute
 	cfg.HealthCheckPeriod = 30 * time.Second
+
+	if role != "" {
+		cfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+			if _, err := conn.Exec(ctx, "SET ROLE "+pgx.Identifier{role}.Sanitize()); err != nil {
+				return fmt.Errorf("assume database runtime role %q: %w", role, err)
+			}
+			return nil
+		}
+	}
+	// Fail closed: a connection without a workspace sees no tenant rows.
+	cfg.BeforeAcquire = func(ctx context.Context, conn *pgx.Conn) bool {
+		_, err := conn.Exec(ctx, "SELECT set_config('app.workspace_id', $1, false)", WorkspaceFrom(ctx))
+		return err == nil
+	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

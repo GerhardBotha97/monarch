@@ -50,7 +50,12 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := database.Open(ctx, cfg.DatabaseURL)
+	dsn, runtimeRole := cfg.DatabaseURL, cfg.RuntimeRole
+	if cfg.RuntimeDatabaseURL != "" {
+		// A dedicated runtime login is already non-owner; no SET ROLE needed.
+		dsn, runtimeRole = cfg.RuntimeDatabaseURL, ""
+	}
+	pool, err := database.OpenRuntime(ctx, dsn, runtimeRole)
 	if err != nil {
 		return err
 	}
@@ -97,7 +102,7 @@ func run() error {
 	apiServer := api.New(cfg, store, authService, mfaService, oidcService, apiKeyService, notifyService, metricsService, labClient, secretBox, logger)
 	router := apiServer.Router()
 	if cfg.LabEnabled {
-		go apiServer.RunLabSync(ctx)
+		go apiServer.RunLabSync(database.WithWorkspace(ctx, workspace.ID))
 	}
 	shutdownTelemetry, err := telemetry.Setup(ctx, cfg, logger)
 	if err != nil {
@@ -146,6 +151,7 @@ func run() error {
 }
 
 func loadManifests(ctx context.Context, store *database.Store, workspaceID, dir string, logger *slog.Logger) error {
+	ctx = database.WithWorkspace(ctx, workspaceID)
 	manifests, err := registry.LoadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

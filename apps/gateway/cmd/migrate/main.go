@@ -50,7 +50,10 @@ func run() error {
 
 	switch strings.ToLower(command) {
 	case "up":
-		return goose.Up(db, dir)
+		if err := goose.Up(db, dir); err != nil {
+			return err
+		}
+		return configureRuntimeRole(db)
 	case "down":
 		return goose.Down(db, dir)
 	case "status":
@@ -65,6 +68,22 @@ func run() error {
 	default:
 		return fmt.Errorf("unknown command %q (expected up, down, status or version)", command)
 	}
+}
+
+// configureRuntimeRole gives the non-owner RLS role a login when a password is
+// supplied, so the gateway can connect directly instead of using SET ROLE.
+func configureRuntimeRole(db *sql.DB) error {
+	password := os.Getenv("MONARCH_RUNTIME_PASSWORD")
+	if password == "" {
+		return nil
+	}
+	// PostgreSQL does not accept bind parameters in ALTER ROLE, so quote the
+	// password as a SQL string literal.
+	literal := "'" + strings.ReplaceAll(password, "'", "''") + "'"
+	if _, err := db.Exec(`ALTER ROLE monarch_runtime WITH LOGIN PASSWORD ` + literal); err != nil {
+		return fmt.Errorf("configure runtime role: %w", err)
+	}
+	return nil
 }
 
 type gooseLogger struct{}

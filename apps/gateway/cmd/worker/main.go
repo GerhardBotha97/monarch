@@ -37,7 +37,11 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	pool, err := database.Open(ctx, cfg.DatabaseURL)
+	dsn, runtimeRole := cfg.DatabaseURL, cfg.RuntimeRole
+	if cfg.RuntimeDatabaseURL != "" {
+		dsn, runtimeRole = cfg.RuntimeDatabaseURL, ""
+	}
+	pool, err := database.OpenRuntime(ctx, dsn, runtimeRole)
 	if err != nil {
 		return err
 	}
@@ -47,6 +51,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	ctx = database.WithWorkspace(ctx, workspace.ID)
 	notifier := notify.NewService(store, cfg, logger)
 	logger.Info("worker started", "concurrency", cfg.WorkerConcurrency)
 

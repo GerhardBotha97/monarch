@@ -62,6 +62,7 @@ func (s *Server) Router() http.Handler {
 	r.Use(s.securityHeaders)
 	r.Use(s.requestLogger)
 	r.Use(s.recoverer)
+	r.Use(s.workspaceContext)
 
 	r.Get("/healthz", s.health)
 	r.Get("/readyz", s.ready)

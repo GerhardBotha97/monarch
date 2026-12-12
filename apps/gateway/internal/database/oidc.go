@@ -13,18 +13,20 @@ import (
 	"github.com/monarch-security/monarch/apps/gateway/internal/model"
 )
 
-func (s *Store) CreateOIDCState(ctx context.Context, state, nonce, redirectPath string, expiresAt time.Time) error {
+func (s *Store) CreateOIDCState(ctx context.Context, workspaceID, state, nonce, redirectPath string, expiresAt time.Time) error {
 	_, err := s.pool.Exec(ctx, `
-		INSERT INTO oidc_states (state, nonce, redirect_path, expires_at) VALUES ($1, $2, $3, $4)`,
-		state, nonce, redirectPath, expiresAt)
+		INSERT INTO oidc_states (workspace_id, state, nonce, redirect_path, expires_at)
+		VALUES ($1::uuid, $2, $3, $4, $5)`,
+		workspaceID, state, nonce, redirectPath, expiresAt)
 	return err
 }
 
-func (s *Store) ConsumeOIDCState(ctx context.Context, state string) (string, string, error) {
+func (s *Store) ConsumeOIDCState(ctx context.Context, workspaceID, state string) (string, string, error) {
 	var nonce, redirectPath string
 	err := s.pool.QueryRow(ctx, `
-		DELETE FROM oidc_states WHERE state = $1 AND expires_at > now()
-		RETURNING nonce, redirect_path`, state).Scan(&nonce, &redirectPath)
+		DELETE FROM oidc_states
+		WHERE workspace_id = $1::uuid AND state = $2 AND expires_at > now()
+		RETURNING nonce, redirect_path`, workspaceID, state).Scan(&nonce, &redirectPath)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", model.ErrUnauthorized
 	}

@@ -264,3 +264,76 @@ func TestLoginRateWindowsAreShared(t *testing.T) {
 		t.Fatal("reset should clear the window")
 	}
 }
+
+func TestRowLevelSecurityEnforcesWorkspace(t *testing.T) {
+	dsn := os.Getenv("MONARCH_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set MONARCH_TEST_DATABASE_URL to run the row-level-security integration test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ownerPool, err := Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ownerPool.Close()
+	runtimePool, err := OpenRuntime(ctx, dsn, "monarch_runtime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtimePool.Close()
+
+	workspaceA := uuid.NewString()
+	workspaceB := uuid.NewString()
+	for _, workspace := range []struct{ id, slug string }{
+		{workspaceA, "rls-a-" + workspaceA[:8]},
+		{workspaceB, "rls-b-" + workspaceB[:8]},
+	} {
+		if _, err := ownerPool.Exec(ctx, `INSERT INTO workspaces (id, slug, name) VALUES ($1::uuid, $2, $3)`,
+			workspace.id, workspace.slug, "RLS Test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for _, workspaceID := range []string{workspaceA, workspaceB} {
+			_, _ = ownerPool.Exec(context.Background(), `DELETE FROM runs WHERE workspace_id = $1::uuid`, workspaceID)
+			_, _ = ownerPool.Exec(context.Background(), `DELETE FROM audit_events WHERE workspace_id = $1::uuid`, workspaceID)
+			_, _ = ownerPool.Exec(context.Background(), `DELETE FROM workspaces WHERE id = $1::uuid`, workspaceID)
+		}
+	})
+
+	runA := uuid.NewString()
+	if _, err := ownerPool.Exec(ctx, `
+		INSERT INTO runs (id, workspace_id, type, module_id, status, started_at)
+		VALUES ($1::uuid, $2::uuid, 'simulation', 'rls-test', 'completed', now())`, runA, workspaceA); err != nil {
+		t.Fatal(err)
+	}
+
+	workspaceCtx := WithWorkspace(ctx, workspaceA)
+	var visible int
+	if err := runtimePool.QueryRow(workspaceCtx, `SELECT count(*) FROM runs`).Scan(&visible); err != nil {
+		t.Fatal(err)
+	}
+	if visible != 1 {
+		t.Fatalf("runtime role sees %d rows for workspace A, want 1", visible)
+	}
+	if err := runtimePool.QueryRow(workspaceCtx, `SELECT count(*) FROM runs WHERE workspace_id = $1::uuid`, workspaceB).Scan(&visible); err != nil {
+		t.Fatal(err)
+	}
+	if visible != 0 {
+		t.Fatalf("runtime role sees %d rows from another workspace, want 0", visible)
+	}
+	if err := runtimePool.QueryRow(context.Background(), `SELECT count(*) FROM runs`).Scan(&visible); err != nil {
+		t.Fatal(err)
+	}
+	if visible != 0 {
+		t.Fatalf("missing workspace context returned %d rows, want 0", visible)
+	}
+
+	_, err = runtimePool.Exec(workspaceCtx, `
+		INSERT INTO audit_events (id, workspace_id, actor_type, action, resource_type, outcome)
+		VALUES ($1::uuid, $2::uuid, 'system', 'rls.test', 'test', 'success')`, uuid.NewString(), workspaceB)
+	if err == nil {
+		t.Fatal("expected cross-workspace insert to be rejected by RLS")
+	}
+}

@@ -62,6 +62,7 @@ func (s *Service) Workspace() model.Workspace {
 }
 
 func (s *Service) Bootstrap(ctx context.Context) (bool, error) {
+	ctx = database.WithWorkspace(ctx, s.workspace.ID)
 	count, err := s.store.CountUsers(ctx)
 	if err != nil {
 		return false, err
