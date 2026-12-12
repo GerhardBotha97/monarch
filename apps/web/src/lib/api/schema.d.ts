@@ -1223,6 +1223,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lab/artex/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause an Artex lab task and cancel its Monarch run */
+        post: operations["cancelLabArtexRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lab/artex/runs/{id}/findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** Read Artex findings for a task */
+        get: operations["getLabArtexFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/lab/artex/runs/{id}/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Artex findings as a Monarch report */
+        post: operations["importLabArtexFindings"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lab/llm": {
         parameters: {
             query?: never;
@@ -1789,11 +1846,12 @@ export interface components {
             status?: string;
             created_at?: string;
             findings?: {
-                [key: string]: unknown;
+                [key: string]: number;
             };
             target?: string;
             scope?: string;
             console_url?: string;
+            monarch_run_id?: string;
         };
         LabFindingsSummary: {
             run_id?: string;
@@ -3546,7 +3604,13 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    mode?: "quick" | "standard";
+                    mode?: "quick" | "standard" | "deep";
+                    max_turns?: number;
+                    max_budget?: number;
+                    /** @enum {string} */
+                    fail_on?: "critical" | "high" | "medium" | "low" | "info";
+                    instruction?: string;
+                    skills?: string[];
                 };
             };
         };
@@ -3723,7 +3787,20 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": {
+                    timeout_seconds?: number;
+                    turbo?: boolean;
+                    coverage_enabled?: boolean;
+                    /** @enum {string} */
+                    task_mode?: "goal" | "coverage";
+                    /** @enum {string} */
+                    coverage_profile?: "web_api" | "auth_access" | "recon_surface";
+                    plan_quiet_mode?: boolean;
+                };
+            };
+        };
         responses: {
             /** @description Task queued */
             201: {
@@ -3754,6 +3831,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LabArtexRun"];
+                };
+            };
+        };
+    };
+    cancelLabArtexRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paused task */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabArtexRun"];
+                };
+            };
+        };
+    };
+    getLabArtexFindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Findings */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    importLabArtexFindings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Imported report */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Artifact"];
                 };
             };
         };

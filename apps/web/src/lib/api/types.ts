@@ -304,10 +304,28 @@ export type LabArtexRun = {
   goal: string;
   status: string;
   created_at: string;
-  findings?: Record<string, unknown>;
+  findings?: Record<string, number>;
   target?: string;
   scope?: string;
   console_url?: string;
+  monarch_run_id?: string;
+};
+
+export type StrixAdvancedOptions = {
+  max_turns?: number;
+  max_budget?: number;
+  fail_on?: string;
+  instruction?: string;
+  skills?: string[];
+};
+
+export type ArtexAdvancedOptions = {
+  timeout_seconds?: number;
+  turbo?: boolean;
+  coverage_enabled?: boolean;
+  task_mode?: "goal" | "coverage";
+  coverage_profile?: string;
+  plan_quiet_mode?: boolean;
 };
 
 export type DashboardMetrics = {

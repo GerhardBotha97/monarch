@@ -14,11 +14,12 @@
   the previous report instead of duplicating it.
 - SSE: `GET /api/v1/runs/{id}/events`; resume with `Last-Event-ID` or `?after=<log id>`.
 - Lab only: `/api/v1/lab/*` starts fixed Strix scans and Artex tasks against Juice Shop, streams Strix
-  logs, imports Strix findings, and stores the runtime LLM key used by both tools. It is unavailable
-  unless the lab profile is running; launches require `runs:execute`, credential changes require
-  `settings:manage`. A Strix launch also creates a `lab_assessment` run linked to the managed lab
-  engagement; completed findings are auto-imported into a report. `/api/v1/lab/strix/findings` returns
-  a compact summary for the Overview dashboard.
+  logs, imports Strix/Artex findings, and stores the runtime LLM key used by both tools. It is
+  unavailable unless the lab profile is running; launches require `runs:execute`, credential changes
+  require `settings:manage`. Strix launches create a `lab_assessment` run linked to the managed lab
+  engagement; completed findings are auto-imported into a report. The start endpoints accept a
+  validated subset of Strix CLI flags and Artex task options. `/api/v1/lab/strix/findings` returns a
+  compact summary for the Overview dashboard.
 - Content limits: JSON bodies 1 MB by default; report imports are bounded by
   `limits.max_report_size_mb` and `MONARCH_MAX_REPORT_SIZE_MB` (maximum 100 MB).
 - Never place credentials in URLs or query strings.

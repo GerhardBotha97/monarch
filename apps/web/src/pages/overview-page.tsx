@@ -32,7 +32,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { Skeleton } from "../components/ui/skeleton";
 import { listAuditEvents } from "../features/audit/api";
 import { useAuth } from "../features/auth/useAuth";
-import { labFindingsSummary } from "../features/lab/api";
+import { labFindingsSummary, listArtexRuns } from "../features/lab/api";
 import { fetchMetricsSummary, fetchReadiness } from "../features/platform/api";
 import { listTools } from "../features/tools/api";
 import { errorMessage } from "../lib/api/client";
@@ -66,6 +66,13 @@ export function OverviewPage() {
     },
     retry: false,
   });
+  const artexRuns = useQuery({
+    queryKey: ["lab-artex-runs"],
+    queryFn: listArtexRuns,
+    enabled: can("runs:execute"),
+    refetchInterval: 15_000,
+    retry: false,
+  });
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["metrics-summary"] });
@@ -73,12 +80,15 @@ export function OverviewPage() {
     queryClient.invalidateQueries({ queryKey: ["audit"] });
     queryClient.invalidateQueries({ queryKey: ["readiness"] });
     queryClient.invalidateQueries({ queryKey: ["lab-strix-findings"] });
+    queryClient.invalidateQueries({ queryKey: ["lab-artex-runs"] });
   };
 
   const operational = readiness.data?.status === "ready";
   const findingSummary = labFindings.data;
   const liveFindings = findingSummary?.status === "running" || findingSummary?.status === "created";
   const topFindings = findingSummary?.findings.slice(0, 6) ?? [];
+  const artexTask = artexRuns.data?.runs.find((task) => findingTotal(task.findings) > 0) ?? artexRuns.data?.runs[0] ?? null;
+  const artexTotal = findingTotal(artexTask?.findings);
 
   const activityData = useMemo(() => {
     const audit = summary.data?.activity ?? [];
@@ -215,6 +225,55 @@ export function OverviewPage() {
                 </Link>
               </div>
             )}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {artexRuns.isSuccess && artexRuns.data?.runs.length ? (
+        <Card>
+          <CardHeader className="flex-row items-start justify-between space-y-0">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <ShieldAlert className="size-4 text-amber-300" />
+                Artex findings
+              </CardTitle>
+              <CardDescription>
+                {artexTask
+                  ? `Task #${String(artexTask.id)} · ${artexTask.description || "Artex lab assessment"}${artexTask.created_at ? ` · ${formatRelative(artexTask.created_at)}` : ""}`
+                  : "Artex lab tasks."}
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2">
+              {artexTask ? (
+                <Badge variant={artexTask.status === "done" ? "success" : artexTask.status === "failed" || artexTask.status === "timeout" ? "danger" : artexTask.status === "paused" ? "warning" : "info"}>
+                  {artexTask.status}
+                </Badge>
+              ) : null}
+              <Link className="text-xs font-medium text-amber-300 hover:text-amber-200" to="/lab">
+                Open Lab
+              </Link>
+            </div>
+          </CardHeader>
+          <CardContent>
+            {artexTotal ? (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {(["critical", "high", "medium", "low"] as const).map((severity) => (
+                  <div key={severity} className={`rounded-lg border px-3 py-2 ${severityBoxClass(severity)}`}>
+                    <p className="text-[10px] font-medium uppercase tracking-[0.12em] opacity-80">{severity}</p>
+                    <p className="mt-0.5 text-xl font-semibold">{Number(artexTask?.findings?.[severity] ?? 0)}</p>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-4 py-5 text-xs text-zinc-500">
+                No Artex findings yet. Start a task from the Lab.
+              </p>
+            )}
+            {artexTask?.monarch_run_id ? (
+              <Link className="mt-3 inline-flex text-xs font-medium text-amber-300 hover:text-amber-200" to={`/runs/${artexTask.monarch_run_id}`}>
+                Open Monarch run
+              </Link>
+            ) : null}
           </CardContent>
         </Card>
       ) : null}
@@ -507,4 +566,8 @@ function severityBoxClass(severity: string): string {
     default:
       return "border-zinc-700/70 bg-zinc-900/40 text-zinc-300";
   }
+}
+
+function findingTotal(findings?: Record<string, number>): number {
+  return Object.values(findings ?? {}).reduce((total, count) => total + (Number(count) || 0), 0);
 }

@@ -95,7 +95,11 @@ func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if run.Type == "lab_assessment" && s.lab != nil {
-		if labRunID := labRunIDFromMetadata(run); labRunID != "" {
+		if taskID := artexTaskIDFromMetadata(run); taskID != "" {
+			if task, err := s.lab.GetArtex(r.Context(), taskID); err == nil {
+				run = s.syncArtexRun(r.Context(), run, task)
+			}
+		} else if labRunID := labRunIDFromMetadata(run); labRunID != "" {
 			if labRun, err := s.lab.Get(r.Context(), labRunID); err == nil {
 				run = s.syncLabRun(r.Context(), run, labRun)
 			}
@@ -151,7 +155,11 @@ func (s *Server) cancelRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if run.Type == "lab_assessment" && s.lab != nil {
-		if labRunID := labRunIDFromMetadata(run); labRunID != "" {
+		if taskID := artexTaskIDFromMetadata(run); taskID != "" {
+			if _, err := s.lab.CancelArtex(r.Context(), taskID); err != nil {
+				s.logger.Warn("artex run cancel failed", "run_id", run.ID, "artex_task_id", taskID, "error", err)
+			}
+		} else if labRunID := labRunIDFromMetadata(run); labRunID != "" {
 			if _, err := s.lab.Cancel(r.Context(), labRunID); err != nil {
 				s.logger.Warn("lab run cancel failed", "run_id", run.ID, "lab_run_id", labRunID, "error", err)
 			}

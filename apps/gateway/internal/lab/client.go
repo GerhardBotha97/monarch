@@ -47,15 +47,16 @@ type Run struct {
 }
 
 type ArtexRun struct {
-	ID          json.RawMessage `json:"id"`
-	Description string          `json:"description"`
-	Goal        string          `json:"goal"`
-	Status      string          `json:"status"`
-	CreatedAt   string          `json:"created_at"`
-	Findings    map[string]any  `json:"findings"`
-	Target      string          `json:"target,omitempty"`
-	Scope       string          `json:"scope,omitempty"`
-	ConsoleURL  string          `json:"console_url,omitempty"`
+	ID           json.RawMessage `json:"id"`
+	Description  string          `json:"description"`
+	Goal         string          `json:"goal"`
+	Status       string          `json:"status"`
+	CreatedAt    string          `json:"created_at"`
+	Findings     map[string]any  `json:"findings"`
+	Target       string          `json:"target,omitempty"`
+	Scope        string          `json:"scope,omitempty"`
+	ConsoleURL   string          `json:"console_url,omitempty"`
+	MonarchRunID string          `json:"monarch_run_id,omitempty"`
 }
 
 // LLMCredentials are supplied per launch from the Monarch control plane. The
@@ -64,6 +65,26 @@ type LLMCredentials struct {
 	APIKey  string `json:"llm_key,omitempty"`
 	Model   string `json:"llm_model,omitempty"`
 	BaseURL string `json:"llm_base_url,omitempty"`
+}
+
+// StrixOptions are the validated, allowlisted CLI options exposed by the Lab UI.
+type StrixOptions struct {
+	Mode        string   `json:"mode"`
+	MaxTurns    int      `json:"max_turns,omitempty"`
+	MaxBudget   float64  `json:"max_budget,omitempty"`
+	FailOn      string   `json:"fail_on,omitempty"`
+	Instruction string   `json:"instruction,omitempty"`
+	Skills      []string `json:"skills,omitempty"`
+}
+
+// ArtexOptions are the task-level options exposed by the Lab UI.
+type ArtexOptions struct {
+	TimeoutSeconds  int    `json:"timeout_seconds,omitempty"`
+	Turbo           *bool  `json:"turbo,omitempty"`
+	CoverageEnabled *bool  `json:"coverage_enabled,omitempty"`
+	TaskMode        string `json:"task_mode,omitempty"`
+	CoverageProfile string `json:"coverage_profile,omitempty"`
+	PlanQuietMode   *bool  `json:"plan_quiet_mode,omitempty"`
 }
 
 // RuntimeLLMConfig is the non-secret view of the stored credential row.
@@ -112,11 +133,11 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	return status, nil
 }
 
-func (c *Client) Start(ctx context.Context, mode string, credentials LLMCredentials) (Run, error) {
+func (c *Client) Start(ctx context.Context, options StrixOptions, credentials LLMCredentials) (Run, error) {
 	body, _ := json.Marshal(struct {
-		Mode string `json:"mode"`
+		StrixOptions
 		LLMCredentials
-	}{Mode: mode, LLMCredentials: credentials})
+	}{StrixOptions: options, LLMCredentials: credentials})
 	var run Run
 	if err := c.request(ctx, http.MethodPost, "/strix/runs", body, &run); err != nil {
 		return Run{}, err
@@ -178,8 +199,11 @@ func (c *Client) ListArtex(ctx context.Context) ([]ArtexRun, error) {
 	return response.Runs, nil
 }
 
-func (c *Client) StartArtex(ctx context.Context, credentials LLMCredentials) (ArtexRun, error) {
-	body, _ := json.Marshal(credentials)
+func (c *Client) StartArtex(ctx context.Context, options ArtexOptions, credentials LLMCredentials) (ArtexRun, error) {
+	body, _ := json.Marshal(struct {
+		ArtexOptions
+		LLMCredentials
+	}{ArtexOptions: options, LLMCredentials: credentials})
 	var run ArtexRun
 	if err := c.request(ctx, http.MethodPost, "/artex/runs", body, &run); err != nil {
 		return ArtexRun{}, err
@@ -190,6 +214,24 @@ func (c *Client) StartArtex(ctx context.Context, credentials LLMCredentials) (Ar
 func (c *Client) GetArtex(ctx context.Context, id string) (ArtexRun, error) {
 	var run ArtexRun
 	if err := c.request(ctx, http.MethodGet, "/artex/runs/"+id, nil, &run); err != nil {
+		return ArtexRun{}, err
+	}
+	return run, nil
+}
+
+func (c *Client) ArtexFindings(ctx context.Context, id string) (json.RawMessage, error) {
+	var response struct {
+		Findings json.RawMessage `json:"findings"`
+	}
+	if err := c.request(ctx, http.MethodGet, "/artex/runs/"+id+"/findings", nil, &response); err != nil {
+		return nil, err
+	}
+	return response.Findings, nil
+}
+
+func (c *Client) CancelArtex(ctx context.Context, id string) (ArtexRun, error) {
+	var run ArtexRun
+	if err := c.request(ctx, http.MethodPost, "/artex/runs/"+id+"/cancel", nil, &run); err != nil {
 		return ArtexRun{}, err
 	}
 	return run, nil

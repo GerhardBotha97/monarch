@@ -163,11 +163,17 @@ The **Overview** dashboard shows a live severity breakdown and the top findings 
 Strix run that has findings. It refreshes every 5 seconds while a scan is running and every 30 seconds
 otherwise; completed scans remain visible until a newer scan produces findings.
 
-Lab scans are also first-class Monarch records. Starting a scan creates a `lab_assessment` run under
-**Runs**, linked to an automatically managed **Monarch Lab — OWASP Juice Shop** engagement under
-**Engagements**. When the scan finishes, the controller syncs its final status and automatically
-imports `vulnerabilities.json` as a report, attached to the run and engagement. Older runs can still
-be imported manually from the Lab page.
+Lab scans are also first-class Monarch records. Starting a Strix scan or Artex task creates a
+`lab_assessment` run under **Runs**, linked to an automatically managed
+**Monarch Lab — OWASP Juice Shop** engagement under **Engagements**. The background reconciler syncs
+the final status and automatically imports findings as a report attached to the run and engagement:
+Strix uses `vulnerabilities.json`, Artex uses its findings API. Older runs can still be imported
+manually from the Lab page. Auto-import requires the relevant reporting integration to be enabled.
+
+The Lab launch cards also expose a validated subset of the tools’ advanced options. Strix supports
+scan mode, max turns, max budget, fail-on severity, custom instruction and skills; Artex supports
+timeout, turbo, coverage, task mode and planner options. Arbitrary targets and commands are never
+accepted.
 
 For a complete lab reset:
 

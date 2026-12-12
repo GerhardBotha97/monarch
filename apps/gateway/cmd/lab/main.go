@@ -14,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -95,6 +97,8 @@ func main() {
 	mux.HandleFunc("GET /artex/runs", c.auth(c.listArtexRuns))
 	mux.HandleFunc("POST /artex/runs", c.auth(c.startArtexRun))
 	mux.HandleFunc("GET /artex/runs/{id}", c.auth(c.getArtexRun))
+	mux.HandleFunc("GET /artex/runs/{id}/findings", c.auth(c.getArtexFindings))
+	mux.HandleFunc("POST /artex/runs/{id}/cancel", c.auth(c.cancelArtexRun))
 
 	addr := env("LAB_LISTEN", ":8090")
 	server := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 0, IdleTimeout: 60 * time.Second}
@@ -150,10 +154,21 @@ type llmOverride struct {
 }
 
 type startRequest struct {
-	Mode       string `json:"mode"`
-	LLMKey     string `json:"llm_key"`
-	LLMModel   string `json:"llm_model"`
-	LLMBaseURL string `json:"llm_base_url"`
+	Mode            string   `json:"mode"`
+	MaxTurns        int      `json:"max_turns"`
+	MaxBudget       float64  `json:"max_budget"`
+	FailOn          string   `json:"fail_on"`
+	Instruction     string   `json:"instruction"`
+	Skills          []string `json:"skills"`
+	TimeoutSeconds  int      `json:"timeout_seconds"`
+	Turbo           *bool    `json:"turbo"`
+	CoverageEnabled *bool    `json:"coverage_enabled"`
+	TaskMode        string   `json:"task_mode"`
+	CoverageProfile string   `json:"coverage_profile"`
+	PlanQuietMode   *bool    `json:"plan_quiet_mode"`
+	LLMKey          string   `json:"llm_key"`
+	LLMModel        string   `json:"llm_model"`
+	LLMBaseURL      string   `json:"llm_base_url"`
 }
 
 func (r startRequest) override() llmOverride {
@@ -208,7 +223,7 @@ func artexModel(raw string) (string, string) {
 
 func (c *controller) startRun(w http.ResponseWriter, r *http.Request) {
 	var request startRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&request); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&request); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
 		return
 	}
@@ -216,8 +231,40 @@ func (c *controller) startRun(w http.ResponseWriter, r *http.Request) {
 	if mode == "" {
 		mode = "quick"
 	}
-	if mode != "quick" && mode != "standard" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mode must be quick or standard"})
+	if mode != "quick" && mode != "standard" && mode != "deep" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mode must be quick, standard or deep"})
+		return
+	}
+	maxTurns := request.MaxTurns
+	if maxTurns == 0 {
+		maxTurns = defaultMaxTurns(mode)
+	}
+	if maxTurns < 1 || maxTurns > 1000 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "max_turns must be between 1 and 1000"})
+		return
+	}
+	if request.MaxBudget < 0 || request.MaxBudget > 1000 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "max_budget must be between 0 and 1000 USD"})
+		return
+	}
+	failOn := strings.ToLower(strings.TrimSpace(request.FailOn))
+	if failOn == "" {
+		failOn = "info"
+	}
+	switch failOn {
+	case "critical", "high", "medium", "low", "info":
+	default:
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "fail_on must be critical, high, medium, low or info"})
+		return
+	}
+	instruction := strings.TrimSpace(request.Instruction)
+	if len(instruction) > 4000 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "instruction is limited to 4000 characters"})
+		return
+	}
+	skills, err := normalizeSkills(request.Skills)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	llm := c.resolveLLM(request.override())
@@ -261,13 +308,27 @@ func (c *controller) startRun(w http.ResponseWriter, r *http.Request) {
 		"-e", "STRIX_SANDBOX_CPUS=2",
 		"-e", "STRIX_SANDBOX_PIDS_LIMIT=512",
 		c.image,
-		"-n", "--target", c.target, "--scan-mode", mode, "--max-turns", maxTurns(mode),
+		"-n", "--target", c.target,
+		"--scan-mode", mode,
+		"--max-turns", strconv.Itoa(maxTurns),
+		"--fail-on", failOn,
+	}
+	if request.MaxBudget > 0 {
+		args = append(args, "--max-budget", strconv.FormatFloat(request.MaxBudget, 'f', 2, 64))
+	}
+	if instruction != "" {
+		args = append(args, "--instruction", instruction)
+	}
+	if len(skills) > 0 {
+		args = append(args, "--skills", strings.Join(skills, ","))
 	}
 	if output, err := c.dockerOutput(ctx, args...); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to start Strix: " + strings.TrimSpace(output)})
 		return
 	}
-	c.logger.Info("Strix lab run started", "run_id", id, "mode", mode, "target", c.target, "model", strixModel(llm.Model))
+	c.logger.Info("Strix lab run started", "run_id", id, "mode", mode, "target", c.target, "model", strixModel(llm.Model),
+		"max_turns", maxTurns, "max_budget", request.MaxBudget, "fail_on", failOn,
+		"instruction_len", len(instruction), "skills", len(skills))
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "container": name, "mode": mode, "target": c.target})
 }
 
@@ -484,11 +545,39 @@ func newRunID() string {
 	return hex.EncodeToString(raw)
 }
 
-func maxTurns(mode string) string {
-	if mode == "standard" {
-		return "300"
+func defaultMaxTurns(mode string) int {
+	switch mode {
+	case "standard":
+		return 300
+	case "deep":
+		return 500
+	default:
+		return 150
 	}
-	return "150"
+}
+
+var skillPattern = regexp.MustCompile(`^[A-Za-z0-9_/-]{1,64}$`)
+
+func normalizeSkills(values []string) ([]string, error) {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if !skillPattern.MatchString(value) {
+			return nil, fmt.Errorf("skills must be comma-separated names using letters, numbers, _, / or - (max 64 characters)")
+		}
+		if !seen[value] {
+			out = append(out, value)
+			seen[value] = true
+		}
+		if len(out) > 20 {
+			return nil, fmt.Errorf("at most 20 skills may be selected")
+		}
+	}
+	return out, nil
 }
 
 func fileExists(path string) bool {

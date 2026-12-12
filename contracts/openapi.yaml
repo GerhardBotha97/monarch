@@ -1224,7 +1224,15 @@ paths:
             schema:
               type: object
               properties:
-                mode: { type: string, enum: [quick, standard] }
+                mode: { type: string, enum: [quick, standard, deep] }
+                max_turns: { type: integer, minimum: 1, maximum: 1000 }
+                max_budget: { type: number, minimum: 0, maximum: 1000 }
+                fail_on: { type: string, enum: [critical, high, medium, low, info] }
+                instruction: { type: string, maxLength: 4000 }
+                skills:
+                  type: array
+                  maxItems: 20
+                  items: { type: string, maxLength: 64 }
       responses:
         "201":
           description: Started run
@@ -1336,6 +1344,18 @@ paths:
       tags: [Lab]
       operationId: startLabArtexRun
       summary: Queue an Artex task against the fixed Juice Shop target
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                timeout_seconds: { type: integer, minimum: 60, maximum: 3600 }
+                turbo: { type: boolean }
+                coverage_enabled: { type: boolean }
+                task_mode: { type: string, enum: [goal, coverage] }
+                coverage_profile: { type: string, enum: [web_api, auth_access, recon_surface] }
+                plan_quiet_mode: { type: boolean }
       responses:
         "201":
           description: Task queued
@@ -1356,6 +1376,50 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/LabArtexRun" }
+
+  /api/v1/lab/artex/runs/{id}/cancel:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Lab]
+      operationId: cancelLabArtexRun
+      summary: Pause an Artex lab task and cancel its Monarch run
+      responses:
+        "200":
+          description: Paused task
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LabArtexRun" }
+
+  /api/v1/lab/artex/runs/{id}/findings:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      tags: [Lab]
+      operationId: getLabArtexFindings
+      summary: Read Artex findings for a task
+      responses:
+        "200":
+          description: Findings
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/v1/lab/artex/runs/{id}/import:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      tags: [Lab]
+      operationId: importLabArtexFindings
+      summary: Import Artex findings as a Monarch report
+      responses:
+        "201":
+          description: Imported report
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Artifact" }
 
   /api/v1/lab/llm:
     get:
@@ -2287,10 +2351,11 @@ components:
         goal: { type: string }
         status: { type: string }
         created_at: { type: string }
-        findings: { type: object, additionalProperties: true }
+        findings: { type: object, additionalProperties: { type: integer } }
         target: { type: string }
         scope: { type: string }
         console_url: { type: string }
+        monarch_run_id: { type: string }
     LabFindingsSummary:
       type: object
       properties:

@@ -1,5 +1,5 @@
 import { request } from "../../lib/api/types";
-import type { Artifact, LabArtexRun, LabFindingsSummary, LabLLMConfig, LabRun, LabStatus } from "../../lib/api/types";
+import type { ArtexAdvancedOptions, Artifact, LabArtexRun, LabFindingsSummary, LabLLMConfig, LabRun, LabStatus, StrixAdvancedOptions } from "../../lib/api/types";
 
 export async function labStatus(): Promise<LabStatus> {
   return request("/api/v1/lab/status");
@@ -21,8 +21,8 @@ export async function listStrixRuns(): Promise<{ runs: LabRun[] }> {
   return request("/api/v1/lab/strix/runs");
 }
 
-export async function startStrixRun(mode: "quick" | "standard"): Promise<LabRun> {
-  return request("/api/v1/lab/strix/runs", { method: "POST", body: JSON.stringify({ mode }) });
+export async function startStrixRun(mode: "quick" | "standard" | "deep", advanced: StrixAdvancedOptions = {}): Promise<LabRun> {
+  return request("/api/v1/lab/strix/runs", { method: "POST", body: JSON.stringify({ mode, ...advanced }) });
 }
 
 export async function cancelStrixRun(id: string): Promise<LabRun> {
@@ -37,8 +37,16 @@ export async function listArtexRuns(): Promise<{ runs: LabArtexRun[] }> {
   return request("/api/v1/lab/artex/runs");
 }
 
-export async function startArtexRun(): Promise<LabArtexRun> {
-  return request("/api/v1/lab/artex/runs", { method: "POST" });
+export async function startArtexRun(advanced: ArtexAdvancedOptions = {}): Promise<LabArtexRun> {
+  return request("/api/v1/lab/artex/runs", { method: "POST", body: JSON.stringify(advanced) });
+}
+
+export async function cancelArtexRun(id: string): Promise<LabArtexRun> {
+  return request(`/api/v1/lab/artex/runs/${id}/cancel`, { method: "POST" });
+}
+
+export async function importArtexFindings(id: string): Promise<Artifact> {
+  return request(`/api/v1/lab/artex/runs/${id}/import`, { method: "POST" });
 }
 
 export function strixEventURL(id: string): string {

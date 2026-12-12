@@ -115,6 +115,7 @@ export function RunDetailPage() {
     return logs.filter((entry) => visibleLevels.includes(entry.level) && (!needle || entry.message.toLowerCase().includes(needle)));
   }, [logs, search, visibleLevels]);
   const labRunID = typeof run?.metadata?.lab_run_id === "string" ? run.metadata.lab_run_id : null;
+  const labTool = typeof run?.metadata?.tool === "string" ? run.metadata.tool : "";
 
   if (detail.isLoading) return <div className="space-y-6"><Skeleton className="h-28 w-full" /><Skeleton className="h-96 w-full" /></div>;
   if (detail.isError || !run) return <div className="space-y-4"><Link to="/runs" className="text-sm text-amber-300">← Runs</Link><ErrorState message={errorMessage(detail.error)} onRetry={() => detail.refetch()} /></div>;
@@ -140,8 +141,8 @@ export function RunDetailPage() {
         <PageHeader
           eyebrow={`${run.type.replaceAll("_", " ")} · ${run.module_id}`}
           title={`Run ${run.id.slice(0, 8)}`}
-          description={labRunID ? "Local Strix assessment against the fixed Juice Shop target. Live output is in the Lab console." : run.exit_reason ? `Exit reason: ${run.exit_reason}` : "Isolated execution on synthetic fixtures."}
-          actions={<>{labRunID ? <Link to="/lab"><Button variant="outline" size="sm"><Terminal /> Lab console</Button></Link> : null}{canCancel ? <Button variant="outline" size="sm" className="text-red-300" onClick={() => setCancelOpen(true)}><Ban /> Cancel run</Button> : null}<Button variant="outline" size="sm" onClick={downloadLogs}><Download /> Download logs</Button></>}
+          description={labRunID ? (labTool === "artex" ? "Local Artex assessment against the fixed Juice Shop target. Live output is in the Artex console." : "Local Strix assessment against the fixed Juice Shop target. Live output is in the Lab console.") : run.exit_reason ? `Exit reason: ${run.exit_reason}` : "Isolated execution on synthetic fixtures."}
+          actions={<>{labRunID ? <Link to="/lab"><Button variant="outline" size="sm"><Terminal /> {labTool === "artex" ? "Artex console" : "Lab console"}</Button></Link> : null}{canCancel ? <Button variant="outline" size="sm" className="text-red-300" onClick={() => setCancelOpen(true)}><Ban /> Cancel run</Button> : null}<Button variant="outline" size="sm" onClick={downloadLogs}><Download /> Download logs</Button></>}
         />
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -152,8 +153,8 @@ export function RunDetailPage() {
       </div>
       {cancel.isError ? <Alert variant="danger">{errorMessage(cancel.error)}</Alert> : null}
       {labRunID ? (
-        <Alert variant="info" title="Lab assessment">
-          Live agent output is streamed in the <Link to="/lab" className="font-medium underline">Lab console</Link>.
+        <Alert variant="info" title={labTool === "artex" ? "Artex assessment" : "Lab assessment"}>
+          Live agent output is streamed in the {labTool === "artex" ? "Artex" : "Lab"} console.
           This run records the final status, events and auto-imported report.
         </Alert>
       ) : null}
@@ -161,7 +162,7 @@ export function RunDetailPage() {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1.6fr_1fr]">
         <Card className="overflow-hidden">
           <CardHeader className="flex-row items-center justify-between space-y-0 border-b border-zinc-800/70">
-            <div><CardTitle className="flex items-center gap-2"><Terminal className="size-4 text-zinc-500" /> Live logs</CardTitle><CardDescription>{labRunID ? "Status events are recorded below; live agent output is in the Lab console." : "Sanitized text only. Reconnects from the last received event."}</CardDescription></div>
+            <div><CardTitle className="flex items-center gap-2"><Terminal className="size-4 text-zinc-500" /> Live logs</CardTitle><CardDescription>{labRunID ? `Status events are recorded below; live agent output is in the ${labTool === "artex" ? "Artex" : "Lab"} console.` : "Sanitized text only. Reconnects from the last received event."}</CardDescription></div>
             <div className="flex gap-2"><Button variant="ghost" size="sm" onClick={() => setPaused((value) => !value)}>{paused ? <Play /> : <Pause />}{paused ? "Resume" : "Pause"}</Button></div>
           </CardHeader>
           <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800/70 px-4 py-2.5">
@@ -169,7 +170,7 @@ export function RunDetailPage() {
             {levels.map((level) => <button key={level} type="button" onClick={() => setVisibleLevels((current) => current.includes(level) ? current.filter((v) => v !== level) : [...current, level])} className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wider ${visibleLevels.includes(level) ? levelClass(level) : "border-zinc-800 text-zinc-600"}`}>{level}</button>)}
           </div>
           <div ref={logRef} className="h-[28rem] overflow-y-auto bg-zinc-950/80 p-4 font-mono text-[11px] leading-relaxed">
-            {filtered.length ? filtered.map((entry) => <div key={entry.id} className="flex gap-3"><span className="shrink-0 text-zinc-700">{entry.created_at.slice(11, 19)}</span><span className={`w-10 shrink-0 uppercase ${levelText(entry.level)}`}>{entry.level}</span><span className="whitespace-pre-wrap text-zinc-300">{entry.message}</span></div>) : <p className="text-zinc-600">{labRunID ? "Live output is streamed in the Lab console. Status events are recorded in the Timeline." : "No log events match the current filter."}</p>}
+            {filtered.length ? filtered.map((entry) => <div key={entry.id} className="flex gap-3"><span className="shrink-0 text-zinc-700">{entry.created_at.slice(11, 19)}</span><span className={`w-10 shrink-0 uppercase ${levelText(entry.level)}`}>{entry.level}</span><span className="whitespace-pre-wrap text-zinc-300">{entry.message}</span></div>) : <p className="text-zinc-600">{labRunID ? `Live output is streamed in the ${labTool === "artex" ? "Artex" : "Lab"} console. Status events are recorded in the Timeline.` : "No log events match the current filter."}</p>}
           </div>
         </Card>
 
@@ -205,7 +206,7 @@ export function RunDetailPage() {
         </div>
       </div>
 
-      {cancelOpen ? <Modal open title="Cancel this run?" onClose={() => setCancelOpen(false)}><p className="text-sm text-zinc-400">{run.type === "lab_assessment" ? "The Strix container and its sandbox are stopped immediately. Findings produced before cancellation can still be imported." : "The worker checks cancellation between steps and records a terminal cancelled state. This cannot stop work outside Monarch."}</p><div className="mt-4 flex justify-end gap-2"><Button variant="ghost" onClick={() => setCancelOpen(false)}>Keep running</Button><Button variant="destructive" disabled={cancel.isPending} onClick={() => cancel.mutate()}>{cancel.isPending ? <Loader2 className="animate-spin" /> : <Ban />} Cancel run</Button></div></Modal> : null}
+      {cancelOpen ? <Modal open title="Cancel this run?" onClose={() => setCancelOpen(false)}><p className="text-sm text-zinc-400">{labTool === "artex" ? "The Artex task is paused. Findings produced before cancellation can still be imported." : run.type === "lab_assessment" ? "The Strix container and its sandbox are stopped immediately. Findings produced before cancellation can still be imported." : "The worker checks cancellation between steps and records a terminal cancelled state. This cannot stop work outside Monarch."}</p><div className="mt-4 flex justify-end gap-2"><Button variant="ghost" onClick={() => setCancelOpen(false)}>Keep running</Button><Button variant="destructive" disabled={cancel.isPending} onClick={() => cancel.mutate()}>{cancel.isPending ? <Loader2 className="animate-spin" /> : <Ban />} Cancel run</Button></div></Modal> : null}
     </div>
   );
 }

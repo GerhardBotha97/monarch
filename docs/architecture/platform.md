@@ -127,10 +127,14 @@ with real external tools.
   encrypted with `MONARCH_ENCRYPTION_KEY`, stored in PostgreSQL and never returned by the API; the
   gateway decrypts it only to hand it to the lab controller for a launch. Artex receives the route
   through a managed LLM profile before the task is created.
-- A lab scan is recorded as a `lab_assessment` run when it starts, linked to the automatically managed
-  **Monarch Lab — OWASP Juice Shop** engagement. A background reconciler syncs container status and
-  auto-imports `vulnerabilities.json` into a report attached to that run and engagement. The run detail
-  page links back to the live Lab console; manual import remains available for older runs.
+- A Strix scan or Artex task is recorded as a `lab_assessment` run when it starts, linked to the
+  automatically managed **Monarch Lab — OWASP Juice Shop** engagement. A background reconciler syncs
+  status and auto-imports findings into a report attached to that run and engagement (Strix
+  `vulnerabilities.json`, Artex findings API). The run detail page links back to the live console;
+  manual import remains available for older runs.
+- The Lab launch cards expose a server-validated subset of the Strix CLI and Artex task options:
+  scan mode, max turns, max budget, fail-on severity, instruction, skills; Artex timeout, turbo,
+  coverage, task mode and planner controls. Free-form targets and commands are not accepted.
 - OpenCode Go requires a stable `x-opencode-session` header on chat requests. The controller sends it
   for Strix through `LLM_EXTRA_HEADERS` and selects `x-opencode-session` as the Artex profile session
   header. Both settings travel with each launch, so no manual client changes are needed.

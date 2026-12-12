@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -139,7 +140,7 @@ func (c *controller) startArtexRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "cannot configure the Artex LLM: " + err.Error()})
 		return
 	}
-	taskID, err := c.createArtexTask(ctx, token)
+	taskID, err := c.createArtexTask(ctx, token, request)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -154,7 +155,8 @@ func (c *controller) startArtexRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "task created but scope approval failed: " + err.Error()})
 		return
 	}
-	c.logger.Info("Artex lab task started", "task_id", taskID, "scope", cidr, "model", llm.Model)
+	c.logger.Info("Artex lab task started", "task_id", taskID, "scope", cidr, "model", llm.Model,
+		"timeout_seconds", request.TimeoutSeconds, "task_mode", request.TaskMode)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id": taskID, "status": "created", "target": c.target, "scope": cidr,
 		"console_url": c.artexURL,
@@ -221,15 +223,61 @@ func (c *controller) configureArtexLLM(ctx context.Context, token string, llm ll
 	return nil
 }
 
-func (c *controller) createArtexTask(ctx context.Context, token string) (string, error) {
+func (c *controller) createArtexTask(ctx context.Context, token string, request startRequest) (string, error) {
+	timeout := request.TimeoutSeconds
+	if timeout == 0 {
+		timeout = 900
+	}
+	if timeout < 60 || timeout > 3600 {
+		return "", fmt.Errorf("timeout_seconds must be between 60 and 3600")
+	}
+	turbo := true
+	if request.Turbo != nil {
+		turbo = *request.Turbo
+	}
+	coverage := true
+	if request.CoverageEnabled != nil {
+		coverage = *request.CoverageEnabled
+	}
+	taskMode := strings.ToLower(strings.TrimSpace(request.TaskMode))
+	if taskMode == "" {
+		taskMode = "goal"
+	}
+	switch taskMode {
+	case "goal", "coverage":
+	default:
+		return "", fmt.Errorf("task_mode must be goal or coverage")
+	}
+	profile := strings.ToLower(strings.TrimSpace(request.CoverageProfile))
+	switch profile {
+	case "", "web_api", "auth_access", "recon_surface":
+	default:
+		return "", fmt.Errorf("coverage_profile must be web_api, auth_access or recon_surface")
+	}
+	if taskMode == "coverage" {
+		coverage = true
+		if profile == "" {
+			profile = "web_api"
+		}
+	}
+	planQuiet := true
+	if request.PlanQuietMode != nil {
+		planQuiet = *request.PlanQuietMode
+	}
 	payload := map[string]any{
 		"name":              "Monarch lab — Juice Shop",
 		"description":       "Authorized local lab assessment of OWASP Juice Shop",
 		"goal":              "Assess the local OWASP Juice Shop fixture at http://juice-shop:3000. Identify and validate vulnerabilities, record findings and stop after a bounded assessment. Do not contact any other host.",
 		"target_gate":       false,
-		"turbo":             true,
+		"turbo":             turbo,
 		"seed_first_intent": true,
-		"timeout_seconds":   900,
+		"timeout_seconds":   timeout,
+		"coverage_enabled":  coverage,
+		"task_mode":         taskMode,
+		"plan_quiet_mode":   planQuiet,
+	}
+	if profile != "" {
+		payload["coverage_profile"] = profile
 	}
 	var created artexTask
 	if err := c.artexJSON(ctx, token, http.MethodPost, "/api/tasks", payload, &created); err != nil {
@@ -274,6 +322,38 @@ func (c *controller) getArtexRun(w http.ResponseWriter, r *http.Request) {
 	}
 	var task artexTask
 	if err := c.artexJSON(ctx, token, http.MethodGet, "/api/tasks/"+r.PathValue("id"), nil, &task); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
+}
+
+func (c *controller) getArtexFindings(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	token, err := c.artexToken(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusPreconditionFailed, map[string]string{"error": err.Error()})
+		return
+	}
+	findings := []map[string]any{}
+	if err := c.artexJSON(ctx, token, http.MethodGet, "/api/exploration/findings?task="+url.QueryEscape(r.PathValue("id")), nil, &findings); err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "findings": findings})
+}
+
+func (c *controller) cancelArtexRun(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	token, err := c.artexToken(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusPreconditionFailed, map[string]string{"error": err.Error()})
+		return
+	}
+	var task artexTask
+	if err := c.artexJSON(ctx, token, http.MethodPost, "/api/tasks/"+r.PathValue("id")+"/control", map[string]string{"action": "pause"}, &task); err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}

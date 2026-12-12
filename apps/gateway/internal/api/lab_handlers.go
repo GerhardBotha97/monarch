@@ -193,7 +193,12 @@ func (s *Server) labStartStrix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var request struct {
-		Mode string `json:"mode"`
+		Mode        string   `json:"mode"`
+		MaxTurns    int      `json:"max_turns"`
+		MaxBudget   float64  `json:"max_budget"`
+		FailOn      string   `json:"fail_on"`
+		Instruction string   `json:"instruction"`
+		Skills      []string `json:"skills"`
 	}
 	if err := httpx.DecodeJSON(w, r, &request); err != nil {
 		httpx.WriteError(w, r, err)
@@ -214,7 +219,14 @@ func (s *Server) labStartStrix(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	run, err := s.lab.Start(r.Context(), mode, credentials)
+	run, err := s.lab.Start(r.Context(), lab.StrixOptions{
+		Mode:        mode,
+		MaxTurns:    request.MaxTurns,
+		MaxBudget:   request.MaxBudget,
+		FailOn:      request.FailOn,
+		Instruction: request.Instruction,
+		Skills:      request.Skills,
+	}, credentials)
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadGateway, "urn:monarch:errors:lab", "Lab controller error", err.Error())
 		return
@@ -223,7 +235,7 @@ func (s *Server) labStartStrix(w http.ResponseWriter, r *http.Request) {
 	if target == "" {
 		target = "http://juice-shop:3000"
 	}
-	dbRun, err := s.store.CreateLabRun(r.Context(), s.auth.Workspace().ID, &engagement.ID, run.ID, target, mode, actor)
+	dbRun, err := s.store.CreateLabRun(r.Context(), s.auth.Workspace().ID, &engagement.ID, "strix", run.ID, target, mode, nil, actor)
 	if err != nil {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		_, _ = s.lab.Cancel(cleanupCtx, run.ID)
@@ -349,6 +361,16 @@ func (s *Server) labListArtex(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusBadGateway, "urn:monarch:errors:lab", "Artex controller error", err.Error())
 		return
 	}
+	for index := range runs {
+		taskID := artexTaskID(runs[index])
+		if taskID == "" {
+			continue
+		}
+		if stored, err := s.store.RunByLabRunID(r.Context(), s.auth.Workspace().ID, artexRunKey(taskID)); err == nil {
+			runs[index].MonarchRunID = stored.ID
+			s.syncArtexRun(r.Context(), stored, runs[index])
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"runs": runs})
 }
 
@@ -356,16 +378,43 @@ func (s *Server) labStartArtex(w http.ResponseWriter, r *http.Request) {
 	if !s.labEnabled(w, r) {
 		return
 	}
+	var options lab.ArtexOptions
+	if r.ContentLength != 0 {
+		if err := httpx.DecodeJSON(w, r, &options); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
+	}
 	credentials, err := s.labCredentials(r.Context())
 	if err != nil {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	run, err := s.lab.StartArtex(r.Context(), credentials)
+	actor := s.actor(r)
+	engagement, err := s.store.EnsureLabEngagement(r.Context(), s.auth.Workspace().ID, actor)
+	if err != nil {
+		httpx.WriteError(w, r, err)
+		return
+	}
+	run, err := s.lab.StartArtex(r.Context(), options, credentials)
 	if err != nil {
 		httpx.WriteProblem(w, r, http.StatusBadGateway, "urn:monarch:errors:lab", "Artex controller error", err.Error())
 		return
 	}
+	taskID := artexTaskID(run)
+	if taskID == "" {
+		httpx.WriteProblem(w, r, http.StatusBadGateway, "urn:monarch:errors:lab", "Artex controller error", "The Artex task response did not include an id.")
+		return
+	}
+	dbRun, err := s.store.CreateLabRun(r.Context(), s.auth.Workspace().ID, &engagement.ID, "artex", artexRunKey(taskID), "http://juice-shop:3000", "artex", map[string]any{"artex_task_id": taskID}, actor)
+	if err != nil {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_, _ = s.lab.CancelArtex(cleanupCtx, taskID)
+		cleanupCancel()
+		httpx.WriteError(w, r, err)
+		return
+	}
+	run.MonarchRunID = dbRun.ID
 	httpx.WriteJSON(w, http.StatusCreated, run)
 }
 
@@ -378,7 +427,55 @@ func (s *Server) labGetArtex(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteProblem(w, r, http.StatusBadGateway, "urn:monarch:errors:lab", "Artex controller error", err.Error())
 		return
 	}
+	taskID := artexTaskID(run)
+	if taskID != "" {
+		if stored, err := s.store.RunByLabRunID(r.Context(), s.auth.Workspace().ID, artexRunKey(taskID)); err == nil {
+			run.MonarchRunID = stored.ID
+			s.syncArtexRun(r.Context(), stored, run)
+		}
+	}
 	httpx.WriteJSON(w, http.StatusOK, run)
+}
+
+func (s *Server) labCancelArtex(w http.ResponseWriter, r *http.Request) {
+	if !s.labEnabled(w, r) {
+		return
+	}
+	taskID := r.PathValue("id")
+	run, err := s.lab.CancelArtex(r.Context(), taskID)
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusBadGateway, "urn:monarch:errors:lab", "Artex controller error", err.Error())
+		return
+	}
+	if stored, err := s.store.RunByLabRunID(r.Context(), s.auth.Workspace().ID, artexRunKey(taskID)); err == nil {
+		run.MonarchRunID = stored.ID
+		_, _ = s.store.CancelRun(r.Context(), s.auth.Workspace().ID, stored.ID, s.actor(r))
+	}
+	httpx.WriteJSON(w, http.StatusOK, run)
+}
+
+func (s *Server) labArtexFindings(w http.ResponseWriter, r *http.Request) {
+	if !s.labEnabled(w, r) {
+		return
+	}
+	findings, err := s.lab.ArtexFindings(r.Context(), r.PathValue("id"))
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusBadGateway, "urn:monarch:errors:lab", "Artex findings unavailable", err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": r.PathValue("id"), "findings": findings})
+}
+
+func (s *Server) labImportArtex(w http.ResponseWriter, r *http.Request) {
+	if !s.labEnabled(w, r) {
+		return
+	}
+	report, err := s.importLabArtexFindings(r.Context(), s.actor(r), r.PathValue("id"), nil, false)
+	if err != nil {
+		httpx.WriteProblem(w, r, http.StatusUnprocessableEntity, "urn:monarch:errors:lab", "Findings import failed", err.Error())
+		return
+	}
+	httpx.WriteJSON(w, http.StatusCreated, report)
 }
 
 func (s *Server) labEnabled(w http.ResponseWriter, r *http.Request) bool {

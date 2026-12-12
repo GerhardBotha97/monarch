@@ -95,13 +95,18 @@ func (s *Store) RunByLabRunID(ctx context.Context, workspaceID, labRunID string)
 
 // CreateLabRun records a Strix lab container as a first-class Monarch run so it
 // appears under Runs and can receive an auto-imported report on completion.
-func (s *Store) CreateLabRun(ctx context.Context, workspaceID string, engagementID *string, labRunID, target, mode string, actor model.Actor) (model.Run, error) {
-	metadata, err := json.Marshal(map[string]any{
+func (s *Store) CreateLabRun(ctx context.Context, workspaceID string, engagementID *string, moduleID, labRunID, target, mode string, extra map[string]any, actor model.Actor) (model.Run, error) {
+	metadataMap := map[string]any{
 		"source":     "lab",
+		"tool":       moduleID,
 		"lab_run_id": labRunID,
 		"target":     target,
 		"mode":       mode,
-	})
+	}
+	for key, value := range extra {
+		metadataMap[key] = value
+	}
+	metadata, err := json.Marshal(metadataMap)
 	if err != nil {
 		return model.Run{}, err
 	}
@@ -113,17 +118,17 @@ func (s *Store) CreateLabRun(ctx context.Context, workspaceID string, engagement
 	runID := uuid.NewString()
 	_, err = tx.Exec(ctx, `
 		INSERT INTO runs (id, workspace_id, engagement_id, type, module_id, status, created_by, started_at, metadata)
-		VALUES ($1::uuid, $2::uuid, $3::uuid, 'lab_assessment', 'strix', 'running', $4::uuid, now(), $5::jsonb)`,
-		runID, workspaceID, nullableUUID(engagementID), nullableUUID(actor.ID), metadata)
+		VALUES ($1::uuid, $2::uuid, $3::uuid, 'lab_assessment', $4, 'running', $5::uuid, now(), $6::jsonb)`,
+		runID, workspaceID, nullableUUID(engagementID), moduleID, nullableUUID(actor.ID), metadata)
 	if err != nil {
 		return model.Run{}, fmt.Errorf("create lab run: %w", err)
 	}
-	eventDetail, _ := json.Marshal(map[string]any{"lab_run_id": labRunID, "target": target, "mode": mode})
+	eventDetail, _ := json.Marshal(map[string]any{"tool": moduleID, "lab_run_id": labRunID, "target": target, "mode": mode})
 	if _, err := tx.Exec(ctx, `INSERT INTO run_events (run_id, event_type, detail) VALUES ($1::uuid, 'lab.started', $2::jsonb)`, runID, eventDetail); err != nil {
 		return model.Run{}, err
 	}
 	if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, "run.created", "run", runID, "success", map[string]any{
-		"source": "lab", "lab_run_id": labRunID, "target": target, "mode": mode,
+		"source": "lab", "tool": moduleID, "lab_run_id": labRunID, "target": target, "mode": mode,
 	})); err != nil {
 		return model.Run{}, err
 	}

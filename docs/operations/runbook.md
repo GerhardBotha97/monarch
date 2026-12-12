@@ -161,9 +161,10 @@ runtime LLM route into Artex before each task, and automatically creates a task 
 network. OpenCode Go’s required `x-opencode-session` header is added automatically for both tools. Use
 `http://juice-shop:3000` as the target. The Monarch Lab page starts Strix and Artex only against that
 fixed target; the Strix console streams filtered agent progress (turns, tools, LLM calls and findings)
-and `vulnerabilities.json` is auto-imported as a report when the scan finishes. Each scan is recorded
-under **Runs** as a `lab_assessment` and linked to the managed **Monarch Lab — OWASP Juice Shop**
-engagement.
+and findings are auto-imported as a report when the scan finishes. Each Strix scan and Artex task is
+recorded under **Runs** as a `lab_assessment` and linked to the managed
+**Monarch Lab — OWASP Juice Shop** engagement. Advanced launch options expose validated Strix CLI
+flags and Artex task settings; arbitrary targets and commands are not accepted.
 
 Reset:
 
