@@ -26,3 +26,4 @@ CREATE POLICY workspace_isolation ON lab_targets
 
 -- +goose Down
 DROP TABLE IF EXISTS lab_targets;
+DELETE FROM system_settings WHERE key = 'internal.lab_targets_seeded';

@@ -139,6 +139,9 @@ func processJob(ctx context.Context, store *database.Store, notifier *notify.Ser
 	logger.Info("job claimed", "job_id", job.ID, "run_id", job.RunID, "kind", job.Kind, "attempt", job.Attempts)
 	jobCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	// Background cleanup still needs the tenant context so RLS updates the
+	// claimed job and run instead of matching no rows.
+	dbCtx := database.WithWorkspace(context.Background(), workspaceID)
 
 	heartbeatStop := make(chan struct{})
 	go func() {
@@ -149,7 +152,7 @@ func processJob(ctx context.Context, store *database.Store, notifier *notify.Ser
 			case <-heartbeatStop:
 				return
 			case <-ticker.C:
-				ok, err := store.HeartbeatJob(context.Background(), job.ID, cfg.WorkerName)
+				ok, err := store.HeartbeatJob(dbCtx, job.ID, cfg.WorkerName)
 				if err != nil {
 					logger.Warn("job heartbeat failed", "job_id", job.ID, "error", err)
 					continue
@@ -169,7 +172,7 @@ func processJob(ctx context.Context, store *database.Store, notifier *notify.Ser
 	if runErr == nil {
 		if artifact == nil {
 			runErr = errors.New("simulation produced no artifact")
-		} else if _, err := store.CompleteRunAndJob(context.Background(), workspaceID, job.ID, job.RunID, cfg.WorkerName, job.Attempts, *artifact, model.Actor{Type: "system"}); err != nil {
+		} else if _, err := store.CompleteRunAndJob(dbCtx, workspaceID, job.ID, job.RunID, cfg.WorkerName, job.Attempts, *artifact, model.Actor{Type: "system"}); err != nil {
 			if errors.Is(err, model.ErrLeaseLost) {
 				logger.Warn("job lease lost before completion", "job_id", job.ID)
 				return
@@ -183,34 +186,34 @@ func processJob(ctx context.Context, store *database.Store, notifier *notify.Ser
 		}
 	}
 
-	if store.RunCancelled(context.Background(), job.RunID) {
-		_ = store.FinishRunAndJob(context.Background(), workspaceID, job.ID, job.RunID, cfg.WorkerName, job.Attempts, "cancelled", "cancelled_by_user", model.Actor{Type: "system"})
+	if store.RunCancelled(dbCtx, job.RunID) {
+		_ = store.FinishRunAndJob(dbCtx, workspaceID, job.ID, job.RunID, cfg.WorkerName, job.Attempts, "cancelled", "cancelled_by_user", model.Actor{Type: "system"})
 		return
 	}
 	if errors.Is(runErr, context.DeadlineExceeded) {
-		if err := store.FinishRunAndJob(context.Background(), workspaceID, job.ID, job.RunID, cfg.WorkerName, job.Attempts, "failed", "simulation_timeout", model.Actor{Type: "system"}); err == nil {
+		if err := store.FinishRunAndJob(dbCtx, workspaceID, job.ID, job.RunID, cfg.WorkerName, job.Attempts, "failed", "simulation_timeout", model.Actor{Type: "system"}); err == nil {
 			notifier.PublishAsync(workspaceID, "run.failed", map[string]any{"run_id": job.RunID, "error": "simulation timeout"})
 		}
 		return
 	}
 	if errors.Is(runErr, context.Canceled) {
-		if err := store.RetryJob(context.Background(), job.ID, job.RunID, cfg.WorkerName, job.Attempts, 5, "worker shutdown"); err != nil && !errors.Is(err, model.ErrLeaseLost) {
+		if err := store.RetryJob(dbCtx, job.ID, job.RunID, cfg.WorkerName, job.Attempts, 5, "worker shutdown"); err != nil && !errors.Is(err, model.ErrLeaseLost) {
 			logger.Warn("job retry release failed", "job_id", job.ID, "error", err)
 		}
 		return
 	}
 	if job.Attempts < job.MaxAttempts {
 		logger.Warn("job failed; scheduling retry", "job_id", job.ID, "error", runErr)
-		if err := store.RetryJob(context.Background(), job.ID, job.RunID, cfg.WorkerName, job.Attempts, 15, runErr.Error()); err != nil {
+		if err := store.RetryJob(dbCtx, job.ID, job.RunID, cfg.WorkerName, job.Attempts, 15, runErr.Error()); err != nil {
 			if !errors.Is(err, model.ErrLeaseLost) {
 				logger.Warn("job retry scheduling failed", "job_id", job.ID, "error", err)
 			}
 			return
 		}
-		_ = store.AppendRunEvent(context.Background(), job.RunID, "run.retrying", map[string]string{"error": runErr.Error()})
+		_ = store.AppendRunEvent(dbCtx, job.RunID, "run.retrying", map[string]string{"error": runErr.Error()})
 		return
 	}
-	if err := store.FinishRunAndJob(context.Background(), workspaceID, job.ID, job.RunID, cfg.WorkerName, job.Attempts, "failed", runErr.Error(), model.Actor{Type: "system"}); err == nil {
+	if err := store.FinishRunAndJob(dbCtx, workspaceID, job.ID, job.RunID, cfg.WorkerName, job.Attempts, "failed", runErr.Error(), model.Actor{Type: "system"}); err == nil {
 		notifier.PublishAsync(workspaceID, "run.failed", map[string]any{"run_id": job.RunID, "error": runErr.Error()})
 	}
 	logger.Error("job failed", "job_id", job.ID, "error", runErr)

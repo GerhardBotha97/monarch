@@ -221,7 +221,7 @@ export function LabPage() {
         <CardHeader>
           <CardTitle>Targets</CardTitle>
           <CardDescription>
-            Stored in PostgreSQL. <code className="font-mono">MONARCH_LAB_ALLOWED_TARGETS</code> seeds the first list; add or remove targets here without restarting. The controller rejects URL credentials, queries and fragments.
+            Stored in PostgreSQL. <code className="font-mono">MONARCH_LAB_ALLOWED_TARGETS</code> seeds the first list on first start; later env changes are ignored. Add or remove targets here without restarting. The controller rejects URL credentials, queries and fragments.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -259,7 +259,7 @@ export function LabPage() {
               })}
             </div>
           ) : (
-            <p className="text-[11px] text-zinc-500">No runtime targets yet. Add one below, or set <code className="font-mono">MONARCH_LAB_ALLOWED_TARGETS</code> and restart to seed the list.</p>
+            <p className="text-[11px] text-zinc-500">No targets are configured. Add one below; the environment seed is applied only on the first start.</p>
           )}
 
           {canManageTargets ? (

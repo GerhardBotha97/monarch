@@ -109,6 +109,9 @@ func (s *Store) SeedLabTargets(ctx context.Context, workspaceID string, urls []s
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('monarch.lab_targets_seed'))`); err != nil {
+		return 0, fmt.Errorf("acquire lab target seed lock: %w", err)
+	}
 	var seeded bool
 	if err := tx.QueryRow(ctx, `
 		SELECT EXISTS (
