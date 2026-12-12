@@ -148,12 +148,16 @@ export function LabPage() {
 
   useEffect(() => {
     const configured = labTargets.data?.targets;
-    const options = configured?.length
+    const options = configured !== undefined
       ? configured.filter((item) => item.enabled).map((item) => item.url)
       : status.data?.allowed_targets ?? [];
-    if (!options.length) return;
+    if (!options.length) {
+      if (target) setTarget("");
+      return;
+    }
     if (target && options.includes(target)) return;
-    setTarget(status.data?.controller_status?.target ?? options[0]);
+    const preferred = status.data?.controller_status?.target;
+    setTarget(preferred && options.includes(preferred) ? preferred : options[0]);
   }, [status.data, labTargets.data, target]);
 
   useEffect(() => {
@@ -190,7 +194,7 @@ export function LabPage() {
   const labReady = status.data?.controller === true && controller?.strix_ready === true;
   const llm = status.data?.llm;
   const configuredTargets = labTargets.data?.targets ?? [];
-  const targetURLs = configuredTargets.length
+  const targetURLs = labTargets.data?.targets !== undefined
     ? configuredTargets.filter((item) => item.enabled).map((item) => item.url)
     : status.data?.allowed_targets ?? [];
   const canManageLLM = can("settings:manage");

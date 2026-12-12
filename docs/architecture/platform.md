@@ -122,10 +122,11 @@ separate pinned Artex stack. It exists for authorized local testing of the regis
 with real external tools.
 
 - The target allowlist lives in PostgreSQL (`lab_targets`). `MONARCH_LAB_ALLOWED_TARGETS` seeds it
-  when the table is empty; administrators add or remove targets at runtime from the Lab page. The
-  gateway validates the selection, sends the current allowlist with the launch, and the controller
-  validates it again. Unlisted origins, credentials, queries and fragments are rejected. Juice Shop
-  remains the default seeded target. No arbitrary command is accepted.
+  once on first start; later env changes are ignored. Administrators add or remove targets at
+  runtime from the Lab page. The gateway validates the selection, sends the current allowlist with
+  the launch, and the controller validates it again. Unlisted origins, credentials, queries and
+  fragments are rejected. Juice Shop remains the default seeded target. No arbitrary command is
+  accepted.
 - `lab-controller` owns a Docker socket and creates one Strix container per run with a 2 GB/2 CPU
   limit, fixed scan modes and a named run volume. It exposes only status/start/stop/logs/findings.
   Strix sandboxes are labelled with the run ID; cancel kills the CLI container and removes those

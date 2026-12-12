@@ -100,36 +100,50 @@ func (s *Store) DeleteLabTarget(ctx context.Context, workspaceID, id string, act
 	return tx.Commit(ctx)
 }
 
-// SeedLabTargets inserts the environment allowlist only when the workspace has
-// no runtime targets yet. Additions and removals made from the Lab page are
-// therefore persistent and are not overwritten on restart.
+// SeedLabTargets inserts the environment allowlist once per workspace. A
+// system setting records that seeding happened, so deleting every runtime
+// target stays effective across restarts instead of restoring the env seed.
 func (s *Store) SeedLabTargets(ctx context.Context, workspaceID string, urls []string, actor model.Actor) (int, error) {
-	if len(urls) == 0 {
-		return 0, nil
-	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	var seeded bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM system_settings
+			WHERE workspace_id = $1::uuid AND key = 'internal.lab_targets_seeded'
+		)`, workspaceID).Scan(&seeded); err != nil {
+		return 0, fmt.Errorf("read lab target seed state: %w", err)
+	}
+	if seeded {
+		return 0, nil
+	}
 	var count int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM lab_targets WHERE workspace_id = $1::uuid`, workspaceID).Scan(&count); err != nil {
 		return 0, fmt.Errorf("count lab targets: %w", err)
 	}
-	if count > 0 {
-		return 0, nil
-	}
 	inserted := 0
-	for _, targetURL := range urls {
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO lab_targets (id, workspace_id, url, label, created_by)
-			VALUES ($1::uuid, $2::uuid, $3, $4, $5::uuid)
-			ON CONFLICT (workspace_id, url) DO NOTHING`,
-			uuid.NewString(), workspaceID, targetURL, "Seeded from environment", nullableUUID(actor.ID))
-		if err != nil {
-			return 0, fmt.Errorf("seed lab target: %w", err)
+	if count == 0 {
+		for _, targetURL := range urls {
+			tag, err := tx.Exec(ctx, `
+				INSERT INTO lab_targets (id, workspace_id, url, label, created_by)
+				VALUES ($1::uuid, $2::uuid, $3, $4, $5::uuid)
+				ON CONFLICT (workspace_id, url) DO NOTHING`,
+				uuid.NewString(), workspaceID, targetURL, "Seeded from environment", nullableUUID(actor.ID))
+			if err != nil {
+				return 0, fmt.Errorf("seed lab target: %w", err)
+			}
+			inserted += int(tag.RowsAffected())
 		}
-		inserted += int(tag.RowsAffected())
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO system_settings (workspace_id, key, value)
+		VALUES ($1::uuid, 'internal.lab_targets_seeded', 'true'::jsonb)
+		ON CONFLICT (workspace_id, key) DO UPDATE SET value = 'true'::jsonb, updated_at = now()`,
+		workspaceID); err != nil {
+		return 0, fmt.Errorf("record lab target seed state: %w", err)
 	}
 	if inserted > 0 {
 		if err := insertAudit(ctx, tx, newAuditEvent(workspaceID, actor, "lab_target.seeded", "lab_target", workspaceID, "success", map[string]any{

@@ -140,9 +140,9 @@ never be exposed to untrusted users: Strix and the Artex runner need host Docker
 can create their own sandbox containers.
 
 Targets are stored in PostgreSQL. `MONARCH_LAB_ALLOWED_TARGETS` (comma-separated absolute http/https
-URLs) seeds the list on first start; after that, administrators add or remove targets from
-**Lab → Targets** without restarting. The gateway and controller both reject unlisted targets, as well
-as URLs with credentials, queries or fragments.
+URLs) seeds the list once on first start; after that, administrators add or remove targets from
+**Lab → Targets** without restarting, and later changes to the env list are ignored. The gateway and
+controller both reject unlisted targets, as well as URLs with credentials, queries or fragments.
 
 ```bash
 make lab-up

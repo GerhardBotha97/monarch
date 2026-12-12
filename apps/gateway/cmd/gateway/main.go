@@ -100,18 +100,20 @@ func run() error {
 		return err
 	}
 
+	var seedTargets []string
 	if len(cfg.LabAllowedTargets) > 0 {
 		policy, err := lab.NewTargetPolicy(cfg.LabAllowedTargets)
 		if err != nil {
 			return fmt.Errorf("lab target allowlist: %w", err)
 		}
-		seeded, err := store.SeedLabTargets(database.WithWorkspace(ctx, workspace.ID), workspace.ID, policy.Targets(), model.Actor{Type: "system"})
-		if err != nil {
-			return err
-		}
-		if seeded > 0 {
-			logger.Info("lab targets seeded from environment", "count", seeded)
-		}
+		seedTargets = policy.Targets()
+	}
+	seeded, err := store.SeedLabTargets(database.WithWorkspace(ctx, workspace.ID), workspace.ID, seedTargets, model.Actor{Type: "system"})
+	if err != nil {
+		return err
+	}
+	if seeded > 0 {
+		logger.Info("lab targets seeded from environment", "count", seeded)
 	}
 
 	apiServer := api.New(cfg, store, authService, mfaService, oidcService, apiKeyService, notifyService, metricsService, labClient, secretBox, logger)

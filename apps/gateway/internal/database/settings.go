@@ -12,7 +12,8 @@ import (
 func (s *Store) ListSettings(ctx context.Context, workspaceID string) ([]model.Setting, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT key, value, updated_at FROM system_settings
-		WHERE workspace_id = $1::uuid ORDER BY key`, workspaceID)
+		WHERE workspace_id = $1::uuid AND key NOT LIKE 'internal.%'
+		ORDER BY key`, workspaceID)
 	if err != nil {
 		return nil, fmt.Errorf("list settings: %w", err)
 	}

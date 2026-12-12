@@ -18,8 +18,8 @@
   [`../integrations/report-envelope.md`](../integrations/report-envelope.md).
 - SSE: `GET /api/v1/runs/{id}/events`; resume with `Last-Event-ID` or `?after=<log id>`.
 - Lab only: `/api/v1/lab/*` starts Strix scans and Artex tasks against the runtime target allowlist
-  (seeded from `MONARCH_LAB_ALLOWED_TARGETS`, then managed at `/api/v1/lab/targets`), streams Strix
-  logs, imports Strix/Artex findings, and stores the runtime LLM key used by both tools. It is
+  (seeded once from `MONARCH_LAB_ALLOWED_TARGETS`, then managed at `/api/v1/lab/targets`), streams
+  Strix logs, imports Strix/Artex findings, and stores the runtime LLM key used by both tools. It is
   unavailable unless the lab profile is running; launches require `runs:execute`; target and
   credential changes require `settings:manage`.
   Strix launches create a `lab_assessment` run linked to the managed lab engagement; completed

@@ -40,7 +40,10 @@ func (s *Server) labStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	envKey := status.LLMKey
 	status.LLMKey = status.LLMKey || settings.APIKeyCiphertext != ""
-	status.StrixReady = status.Docker && status.StrixImage && status.StrixLLM && status.LLMKey && status.JuiceShop
+	// Readiness covers the controller, image and LLM. Target reachability is
+	// checked per launch because the runtime allowlist may not include the
+	// controller's historical Juice Shop default.
+	status.StrixReady = status.Docker && status.StrixImage && status.StrixLLM && status.LLMKey
 	status.AllowedTargets = targets
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{
 		"enabled": true, "controller": true, "controller_status": status,

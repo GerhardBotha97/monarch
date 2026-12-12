@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -426,5 +427,33 @@ func TestLabTargetsSeedAndCRUD(t *testing.T) {
 	}
 	if len(items) != 2 {
 		t.Fatalf("listed %d targets after delete, want 2", len(items))
+	}
+	for _, remaining := range items {
+		if err := store.DeleteLabTarget(ctx, workspaceID, remaining.ID, actor); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seeded, err = store.SeedLabTargets(ctx, workspaceID, []string{"http://target-a:80"}, actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seeded != 0 {
+		t.Fatalf("seed restored %d targets after deletion, want 0", seeded)
+	}
+	items, err = store.ListLabTargets(ctx, workspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("listed %d targets after deleting all, want 0", len(items))
+	}
+	settings, err := store.ListSettings(ctx, workspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, setting := range settings {
+		if strings.HasPrefix(setting.Key, "internal.") {
+			t.Fatalf("internal setting leaked through ListSettings: %q", setting.Key)
+		}
 	}
 }

@@ -10,8 +10,8 @@ import (
 )
 
 // labTargetURLs returns the enabled runtime allowlist. The environment seed is
-// used only when no rows exist yet, which keeps upgrades and tests working
-// before the startup seed has run.
+// applied once at startup; afterward an empty list deliberately means no
+// targets are approved.
 func (s *Server) labTargetURLs(ctx context.Context) ([]string, error) {
 	items, err := s.store.ListLabTargets(ctx, s.auth.Workspace().ID)
 	if err != nil {
@@ -22,9 +22,6 @@ func (s *Server) labTargetURLs(ctx context.Context) ([]string, error) {
 		if item.Enabled {
 			urls = append(urls, item.URL)
 		}
-	}
-	if len(items) == 0 {
-		return append([]string{}, s.cfg.LabAllowedTargets...), nil
 	}
 	return urls, nil
 }
