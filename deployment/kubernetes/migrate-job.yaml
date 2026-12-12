@@ -1,0 +1,42 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: monarch-migrate
+  namespace: monarch
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        app: monarch-migrate
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: monarch-gateway:0.1.0
+          command: ["/app/migrate", "up"]
+          envFrom:
+            - configMapRef:
+                name: monarch-config
+            - secretRef:
+                name: monarch-secrets
+          env:
+            - name: MIGRATIONS_DIR
+              value: /migrations
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}

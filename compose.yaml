@@ -1,0 +1,308 @@
+name: monarch
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-monarch}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-monarch}
+      POSTGRES_DB: ${POSTGRES_DB:-monarch}
+      TZ: UTC
+    volumes:
+      - monarch-db:/var/lib/postgresql/data
+    ports:
+      # Loopback-only host binding for local gateway development. Not a public port.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-monarch} -d ${POSTGRES_DB:-monarch}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt:
+      - no-new-privileges:true
+
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/gateway/Dockerfile
+    image: monarch-gateway:local
+    entrypoint: ["/app/migrate"]
+    command: ["up"]
+    environment:
+      MONARCH_DATABASE_URL: postgres://${POSTGRES_USER:-monarch}:${POSTGRES_PASSWORD:-monarch}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
+      MIGRATIONS_DIR: /migrations
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  gateway:
+    image: monarch-gateway:local
+    build:
+      context: .
+      dockerfile: apps/gateway/Dockerfile
+    restart: unless-stopped
+    environment:
+      MONARCH_ENV: ${MONARCH_ENV:-development}
+      TZ: UTC
+      MONARCH_HTTP_PORT: "8080"
+      MONARCH_PUBLIC_ORIGIN: ${MONARCH_PROXY_ORIGIN:-http://localhost:${MONARCH_PROXY_PORT:-8088}}
+      MONARCH_LOG_LEVEL: ${MONARCH_LOG_LEVEL:-info}
+      MONARCH_DATABASE_URL: postgres://${POSTGRES_USER:-monarch}:${POSTGRES_PASSWORD:-monarch}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
+      MONARCH_MANIFESTS_DIR: /manifests
+      MONARCH_BOOTSTRAP_ADMIN_EMAIL: ${MONARCH_BOOTSTRAP_ADMIN_EMAIL:-admin@monarch.local}
+      MONARCH_BOOTSTRAP_ADMIN_PASSWORD: ${MONARCH_BOOTSTRAP_ADMIN_PASSWORD:-monarch-dev-password-change-me}
+      MONARCH_SESSION_IDLE_MINUTES: ${MONARCH_SESSION_IDLE_MINUTES:-30}
+      MONARCH_SESSION_MAX_HOURS: ${MONARCH_SESSION_MAX_HOURS:-12}
+      MONARCH_COOKIE_SECURE: ${MONARCH_COOKIE_SECURE:-false}
+      MONARCH_TRUST_PROXY: "true"
+      MONARCH_API_KEY_PEPPER: ${MONARCH_API_KEY_PEPPER:-monarch-development-api-key-pepper-change-me}
+      MONARCH_ENCRYPTION_KEY: ${MONARCH_ENCRYPTION_KEY:-}
+      MONARCH_REQUIRE_ADMIN_MFA: ${MONARCH_REQUIRE_ADMIN_MFA:-false}
+      MONARCH_MAX_REPORT_SIZE_MB: ${MONARCH_MAX_REPORT_SIZE_MB:-25}
+      MONARCH_OIDC_ISSUER: ${MONARCH_OIDC_ISSUER:-}
+      MONARCH_OIDC_CLIENT_ID: ${MONARCH_OIDC_CLIENT_ID:-}
+      MONARCH_OIDC_CLIENT_SECRET: ${MONARCH_OIDC_CLIENT_SECRET:-}
+      MONARCH_OIDC_REDIRECT_URL: ${MONARCH_OIDC_REDIRECT_URL:-}
+      MONARCH_OIDC_DEFAULT_ROLE: ${MONARCH_OIDC_DEFAULT_ROLE:-viewer}
+      MONARCH_OIDC_AUTO_CREATE: ${MONARCH_OIDC_AUTO_CREATE:-false}
+      MONARCH_SMTP_HOST: ${MONARCH_SMTP_HOST:-}
+      MONARCH_SMTP_PORT: ${MONARCH_SMTP_PORT:-587}
+      MONARCH_SMTP_USERNAME: ${MONARCH_SMTP_USERNAME:-}
+      MONARCH_SMTP_PASSWORD: ${MONARCH_SMTP_PASSWORD:-}
+      MONARCH_SMTP_FROM: ${MONARCH_SMTP_FROM:-}
+      MONARCH_OTLP_ENDPOINT: ${MONARCH_OTLP_ENDPOINT:-http://otel:4318}
+      MONARCH_LAB_ENABLED: ${MONARCH_LAB_ENABLED:-true}
+      MONARCH_LAB_CONTROLLER_URL: http://lab-controller:8090
+      MONARCH_LAB_CONTROLLER_TOKEN: ${MONARCH_LAB_CONTROLLER_TOKEN:-monarch-lab-development-token}
+      MONARCH_LAB_JUICE_SHOP_URL: ${MONARCH_LAB_JUICE_SHOP_URL:-http://localhost:3001}
+      MONARCH_LAB_ARTEX_URL: ${MONARCH_LAB_ARTEX_URL:-http://localhost:8787}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - backend
+    expose:
+      - "8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  worker:
+    image: monarch-gateway:local
+    build:
+      context: .
+      dockerfile: apps/gateway/Dockerfile
+    restart: unless-stopped
+    entrypoint: ["/app/worker"]
+    environment:
+      MONARCH_ENV: ${MONARCH_ENV:-development}
+      TZ: UTC
+      MONARCH_DATABASE_URL: postgres://${POSTGRES_USER:-monarch}:${POSTGRES_PASSWORD:-monarch}@db:5432/${POSTGRES_DB:-monarch}?sslmode=disable
+      MONARCH_LOG_LEVEL: ${MONARCH_LOG_LEVEL:-info}
+      MONARCH_WORKER_NAME: ${MONARCH_WORKER_NAME:-monarch-worker-1}
+      MONARCH_WORKER_CONCURRENCY: ${MONARCH_WORKER_CONCURRENCY:-4}
+      MONARCH_SMTP_HOST: ${MONARCH_SMTP_HOST:-}
+      MONARCH_SMTP_PORT: ${MONARCH_SMTP_PORT:-587}
+      MONARCH_SMTP_USERNAME: ${MONARCH_SMTP_USERNAME:-}
+      MONARCH_SMTP_PASSWORD: ${MONARCH_SMTP_PASSWORD:-}
+      MONARCH_SMTP_FROM: ${MONARCH_SMTP_FROM:-}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - backend
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+    volumes:
+      - ./deployment/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - monarch-prometheus:/prometheus
+    networks:
+      - backend
+    depends_on:
+      gateway:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
+  otel:
+    image: otel/opentelemetry-collector-contrib:0.140.0
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./deployment/otel/collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    networks:
+      - backend
+
+  juice-shop:
+    image: bkimminich/juice-shop:v20.5.0
+    profiles: ["lab"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3000"
+    networks:
+      - lab
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  strix:
+    image: monarch-strix:lab
+    profiles: ["lab"]
+    build:
+      context: ./deployment/lab/strix
+      dockerfile: Dockerfile
+    restart: "no"
+    entrypoint: ["strix"]
+    command: ["--help"]
+    networks:
+      - lab
+
+  lab-controller:
+    image: monarch-gateway:local
+    profiles: ["lab"]
+    build:
+      context: .
+      dockerfile: apps/gateway/Dockerfile
+    entrypoint: ["/app/lab"]
+    restart: unless-stopped
+    user: "0:0"
+    environment:
+      HOME: /tmp
+      LAB_CONTROLLER_TOKEN: ${MONARCH_LAB_CONTROLLER_TOKEN:-monarch-lab-development-token}
+      LAB_STRIX_IMAGE: monarch-strix:lab
+      LAB_NETWORK: monarch-lab
+      LAB_STRIX_RUNS_VOLUME: monarch-lab-strix-runs
+      LAB_STRIX_RUNS_DIR: /runs
+      LAB_TARGET: http://juice-shop:3000
+      LAB_ARTEX_URL: http://artex:8787
+      STRIX_LLM: ${STRIX_LLM:-openai/deepseek-v4.1-flash}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_API_BASE: ${LLM_API_BASE:-https://opencode.ai/inference/go/openai/v1}
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ARTEX_ADMIN_PASSWORD: ${ARTEX_ADMIN_PASSWORD:-monarch-lab-artex-password}
+      LAB_ARTEX_SCOPE_CIDR: ${LAB_ARTEX_SCOPE_CIDR:-}
+      LOG_LEVEL: info
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - monarch-lab-strix-runs:/runs
+    networks:
+      - backend
+      - lab
+    depends_on:
+      strix:
+        condition: service_completed_successfully
+      juice-shop:
+        condition: service_started
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    image: monarch-web:local
+    restart: unless-stopped
+    networks:
+      - edge
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "${MONARCH_PROXY_PORT:-8088}:8088"
+    volumes:
+      - ./deployment/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    networks:
+      - edge
+      - backend
+    depends_on:
+      gateway:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /config
+      - /data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+networks:
+  edge:
+    driver: bridge
+  backend:
+    driver: bridge
+    # Simulation jobs will use a separate internal network when the worker
+    # execution path lands. The application network stays non-internal so the
+    # loopback-only development database port can be published on Docker
+    # Desktop.
+  lab:
+    name: monarch-lab
+    driver: bridge
+
+volumes:
+  monarch-db:
+  monarch-prometheus:
+  monarch-lab-strix-runs:
+    name: monarch-lab-strix-runs

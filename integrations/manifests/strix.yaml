@@ -1,0 +1,36 @@
+apiVersion: monarch.io/v1
+kind: ToolRegistration
+
+metadata:
+  id: strix
+  name: Strix
+  description: >-
+    External security assessment tooling registered for governance, version
+    tracking and report import. Upstream version, documentation and report
+    compatibility are pending independent validation.
+  vendor: Strix
+  license: unverified
+
+spec:
+  integrationType: report-import
+
+  documentation:
+    homepage: ""
+    userGuide: ""
+
+  capabilities:
+    - report-import
+    - version-tracking
+    - assessment-history
+
+  reports:
+    schemaVersion: "1.0"
+    supportedFormats:
+      - json
+
+  deployment:
+    management: external
+    versionVerification: manual
+
+  defaults:
+    enabled: false
