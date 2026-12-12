@@ -41,6 +41,7 @@ All notable changes to Monarch are documented here. The format follows
 
 - A user role downgrade now removes the affected permissions from existing user-owned API keys
   immediately, without requiring rotation or revocation.
+- Disabling a non-administrator user is no longer blocked by the last-super-administrator guard.
 - Worker completion, failure and retry are fenced to the job attempt, lease owner and unexpired
   lease. The artifact, run state, completion event and audit row commit in one transaction, and a
   lost heartbeat cancels local work.
