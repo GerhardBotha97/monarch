@@ -36,6 +36,11 @@ type controller struct {
 	strixLLM        string
 	llmAPIKey       string
 	llmAPIBase      string
+	strixTimeout    int
+	strixFirstEvent int
+	strixIdle       int
+	strixTotal      int
+	strixNoStream   bool
 	dockerSocket    string
 	client          *http.Client
 	artexMu         sync.Mutex
@@ -60,22 +65,27 @@ type runStatus struct {
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", "monarch-lab-controller")
 	c := &controller{
-		logger:        logger,
-		token:         env("LAB_CONTROLLER_TOKEN", "monarch-lab-development-token"),
-		image:         env("LAB_STRIX_IMAGE", "monarch-strix:lab"),
-		network:       env("LAB_NETWORK", "monarch-lab"),
-		runsVolume:    env("LAB_STRIX_RUNS_VOLUME", "monarch-lab-strix-runs"),
-		runsDir:       env("LAB_STRIX_RUNS_DIR", "/runs"),
-		target:        env("LAB_TARGET", "http://juice-shop:3000"),
-		artexURL:      env("LAB_ARTEX_URL", "http://artex:8787"),
-		artexUser:     env("ARTEX_ADMIN_USER", "ARTEX"),
-		artexPassword: env("ARTEX_ADMIN_PASSWORD", "monarch-lab-artex-password"),
-		artexScope:    env("LAB_ARTEX_SCOPE_CIDR", ""),
-		strixLLM:      firstNonEmpty(os.Getenv("STRIX_LLM"), "openai/deepseek-v4.1-flash"),
-		llmAPIKey:     firstNonEmpty(os.Getenv("LLM_API_KEY"), os.Getenv("OPENCODE_API_KEY"), os.Getenv("OPENAI_API_KEY")),
-		llmAPIBase:    firstNonEmpty(os.Getenv("LLM_API_BASE"), "https://opencode.ai/inference/go/openai/v1"),
-		dockerSocket:  env("LAB_DOCKER_SOCKET", "/var/run/docker.sock"),
-		client:        &http.Client{Timeout: 3 * time.Second},
+		logger:          logger,
+		token:           env("LAB_CONTROLLER_TOKEN", "monarch-lab-development-token"),
+		image:           env("LAB_STRIX_IMAGE", "monarch-strix:lab"),
+		network:         env("LAB_NETWORK", "monarch-lab"),
+		runsVolume:      env("LAB_STRIX_RUNS_VOLUME", "monarch-lab-strix-runs"),
+		runsDir:         env("LAB_STRIX_RUNS_DIR", "/runs"),
+		target:          env("LAB_TARGET", "http://juice-shop:3000"),
+		artexURL:        env("LAB_ARTEX_URL", "http://artex:8787"),
+		artexUser:       env("ARTEX_ADMIN_USER", "ARTEX"),
+		artexPassword:   env("ARTEX_ADMIN_PASSWORD", "monarch-lab-artex-password"),
+		artexScope:      env("LAB_ARTEX_SCOPE_CIDR", ""),
+		strixLLM:        firstNonEmpty(os.Getenv("STRIX_LLM"), "openai/deepseek-v4.1-flash"),
+		llmAPIKey:       firstNonEmpty(os.Getenv("LLM_API_KEY"), os.Getenv("OPENCODE_API_KEY"), os.Getenv("OPENAI_API_KEY")),
+		llmAPIBase:      firstNonEmpty(os.Getenv("LLM_API_BASE"), "https://opencode.ai/inference/go/openai/v1"),
+		strixTimeout:    envInt("STRIX_LLM_TIMEOUT", 240),
+		strixFirstEvent: envInt("STRIX_LLM_FIRST_EVENT_TIMEOUT", 90),
+		strixIdle:       envInt("STRIX_LLM_STREAM_IDLE_TIMEOUT", 120),
+		strixTotal:      envInt("STRIX_LLM_STREAM_TOTAL_TIMEOUT", 300),
+		strixNoStream:   envBool("STRIX_LLM_DISABLE_STREAMING", true),
+		dockerSocket:    env("LAB_DOCKER_SOCKET", "/var/run/docker.sock"),
+		client:          &http.Client{Timeout: 3 * time.Second},
 	}
 	if err := os.MkdirAll(c.runsDir, 0o755); err != nil {
 		logger.Error("cannot create runs directory", "error", err)
@@ -301,6 +311,11 @@ func (c *controller) startRun(w http.ResponseWriter, r *http.Request) {
 		"-e", "LLM_API_KEY=" + llm.APIKey,
 		"-e", "LLM_API_BASE=" + llm.BaseURL,
 		"-e", "LLM_EXTRA_HEADERS=" + string(extraHeaders),
+		"-e", "LLM_TIMEOUT=" + strconv.Itoa(c.strixTimeout),
+		"-e", "LLM_STREAM_FIRST_EVENT_TIMEOUT=" + strconv.Itoa(c.strixFirstEvent),
+		"-e", "LLM_STREAM_IDLE_TIMEOUT=" + strconv.Itoa(c.strixIdle),
+		"-e", "LLM_STREAM_TOTAL_TIMEOUT=" + strconv.Itoa(c.strixTotal),
+		"-e", "LLM_DISABLE_STREAMING=" + strconv.FormatBool(c.strixNoStream),
 		"-e", "STRIX_RUN_ID=" + id,
 		"-e", "STRIX_RUN_TYPE=" + strixSandboxType,
 		"-e", "STRIX_DOCKER_SANDBOX_NETWORK=" + c.network,
@@ -328,7 +343,8 @@ func (c *controller) startRun(w http.ResponseWriter, r *http.Request) {
 	}
 	c.logger.Info("Strix lab run started", "run_id", id, "mode", mode, "target", c.target, "model", strixModel(llm.Model),
 		"max_turns", maxTurns, "max_budget", request.MaxBudget, "fail_on", failOn,
-		"instruction_len", len(instruction), "skills", len(skills))
+		"instruction_len", len(instruction), "skills", len(skills),
+		"llm_timeout", c.strixTimeout, "disable_streaming", c.strixNoStream)
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "container": name, "mode": mode, "target": c.target})
 }
 
@@ -595,6 +611,24 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 func env(key, fallback string) string {
 	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
 		return value
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		if parsed, err := strconv.Atoi(value); err == nil {
+			return parsed
+		}
+	}
+	return fallback
+}
+
+func envBool(key string, fallback bool) bool {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		if parsed, err := strconv.ParseBool(value); err == nil {
+			return parsed
+		}
 	}
 	return fallback
 }

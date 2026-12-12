@@ -6,9 +6,19 @@ All notable changes to Monarch are documented here. The format follows
 
 ## [Unreleased]
 
-### Added
+### Changed
 
-- Nothing yet.
+- Artex lab tasks use the normal plan-then-execute flow instead of a seed intent, so each worker gets
+  the full run budget and a long first command does not trip the seed-intent cap.
+- The Strix lab controller passes bounded LLM timeout settings and disables streaming by default;
+  the live console prints a heartbeat while a long LLM call is in flight.
+
+### Fixed
+
+- The Artex panel and runner now share the `artex-data` volume, so panel-created task workspaces are
+  visible to worker sandboxes and the sandbox `chdir` failure is resolved.
+- Strix scans fail or retry promptly on slow provider calls instead of stalling for the full stream
+  timeout.
 
 ## [0.1.0] - 2026-12-12
 

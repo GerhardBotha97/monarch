@@ -155,6 +155,10 @@ func (c *controller) startArtexRun(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "task created but scope approval failed: " + err.Error()})
 		return
 	}
+	hostScope := map[string]string{"kind": "subdomain", "value": "juice-shop", "reason": "Monarch lab OWASP Juice Shop fixture hostname"}
+	if err := c.artexJSON(ctx, token, http.MethodPost, "/api/tasks/"+taskID+"/scope", hostScope, &map[string]any{}); err != nil {
+		c.logger.Warn("Artex hostname scope approval failed", "task_id", taskID, "error", err)
+	}
 	c.logger.Info("Artex lab task started", "task_id", taskID, "scope", cidr, "model", llm.Model,
 		"timeout_seconds", request.TimeoutSeconds, "task_mode", request.TaskMode)
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -265,12 +269,15 @@ func (c *controller) createArtexTask(ctx context.Context, token string, request 
 		planQuiet = *request.PlanQuietMode
 	}
 	payload := map[string]any{
-		"name":              "Monarch lab — Juice Shop",
-		"description":       "Authorized local lab assessment of OWASP Juice Shop",
-		"goal":              "Assess the local OWASP Juice Shop fixture at http://juice-shop:3000. Identify and validate vulnerabilities, record findings and stop after a bounded assessment. Do not contact any other host.",
-		"target_gate":       false,
-		"turbo":             turbo,
-		"seed_first_intent": true,
+		"name":        "Monarch lab — Juice Shop",
+		"description": "Authorized local lab assessment of OWASP Juice Shop",
+		"goal":        "Assess the local OWASP Juice Shop fixture at http://juice-shop:3000. Identify and validate vulnerabilities, record findings and stop after a bounded assessment. Do not contact any other host. Prefer short, bounded probes and keep individual commands under two minutes.",
+		"target_gate": false,
+		"turbo":       turbo,
+		// Use the normal plan-then-execute flow. A seed intent is capped at 20%
+		// of the task timeout; a long first command can overrun that cap and
+		// Artex 0.7.1 then pauses the task on the resulting sandbox error.
+		"seed_first_intent": false,
 		"timeout_seconds":   timeout,
 		"coverage_enabled":  coverage,
 		"task_mode":         taskMode,

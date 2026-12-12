@@ -166,6 +166,19 @@ recorded under **Runs** as a `lab_assessment` and linked to the managed
 **Monarch Lab — OWASP Juice Shop** engagement. Advanced launch options expose validated Strix CLI
 flags and Artex task settings; arbitrary targets and commands are not accepted.
 
+Strix launches with `LLM_DISABLE_STREAMING=true` and bounded `LLM_TIMEOUT` / `LLM_STREAM_*`
+timeouts (see `.env.example`). A stalled provider call now fails or retries instead of hanging the
+scan. If your provider requires streaming, set `STRIX_LLM_DISABLE_STREAMING=false` and raise the
+stream timeouts.
+
+The Artex panel and runner share the `artex-data` volume, so the panel's `/app/data/tasks/<id>` is the
+same directory the runner bind-mounts into the task worker. `ARTEX_HOST_WORKSPACE_ROOT` must be the
+Docker host path of that volume's `tasks` directory; the Compose default matches the pinned
+`monarch-lab-artex` project. If the workspace `chdir` error returns, check that both containers mount
+`artex-data` and that the host path resolves to the volume mountpoint. Artex launches use
+plan-then-execute (no seed intent) so each worker gets the full run budget, and the lab goal asks the
+agent to keep individual commands bounded.
+
 Reset:
 
 ```bash

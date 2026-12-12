@@ -64,6 +64,8 @@ services:
       - "127.0.0.1:8787:8787"
       - "127.0.0.1:8788:8788"
     volumes:
+      # Shared with artex-runner: the panel creates tasks under /app/data/tasks
+      # and the runner bind-mounts the matching host path into each worker.
       - artex-data:/app/data
       - artex-keys:/app/keys
       - artex-skills:/app/skills
@@ -71,6 +73,11 @@ services:
     restart: unless-stopped
 
   artex-runner:
+    # The runner mounts the same artex-data volume as the panel so /app/data/tasks
+    # is shared. ARTEX_HOST_WORKSPACE_ROOT is the Docker host path of that volume's
+    # tasks directory, used when the runner bind-mounts a task into its worker. The
+    # default matches the pinned `name: monarch-lab-artex` project; override it if
+    # you change the Compose project or volume name.
     image: ghcr.io/baarai/artex-runner:${ARTEX_IMAGE_TAG:-0.7.1}
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
@@ -79,7 +86,7 @@ services:
       - runner-net
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./deployment/lab/artex/data/tasks:/app/data/tasks
+      - artex-data:/app/data
       - ./deployment/lab/artex/data/egress-audit:/app/data/egress-audit
     environment:
       DOCKER_SOCK: /var/run/docker.sock
@@ -87,7 +94,7 @@ services:
       ARTEX_WORKER_IMAGE: ghcr.io/baarai/artex-worker:${ARTEX_IMAGE_TAG:-0.7.1}
       ARTEX_EGRESS_PROXY_IMAGE: ghcr.io/baarai/artex-egress-proxy:${ARTEX_IMAGE_TAG:-0.7.1}
       ARTEX_WORKSPACE_ROOT: /app/data/tasks
-      ARTEX_HOST_WORKSPACE_ROOT: ${ARTEX_HOST_WORKSPACE_ROOT:-${PWD}/deployment/lab/artex/data/tasks}
+      ARTEX_HOST_WORKSPACE_ROOT: ${ARTEX_HOST_WORKSPACE_ROOT:-/var/lib/docker/volumes/monarch-lab-artex_artex-data/_data/tasks}
       ARTEX_AUDIT_ROOT: /app/data/egress-audit
       ARTEX_HOST_AUDIT_ROOT: ${ARTEX_HOST_AUDIT_ROOT:-${PWD}/deployment/lab/artex/data/egress-audit}
       ARTEX_TASK_NET_PREFIX: monarch-lab-artex-task-

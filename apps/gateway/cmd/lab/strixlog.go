@@ -135,6 +135,10 @@ func (c *controller) followStrixLog(ctx context.Context, id, path string, emit f
 			}
 			return
 		}
+		if running && time.Since(idleSince) >= 30*time.Second {
+			emit(fmt.Sprintf("[%s] Waiting for the next Strix event (LLM call in progress)…", time.Now().UTC().Format("15:04:05")))
+			idleSince = time.Now()
+		}
 		select {
 		case <-ctx.Done():
 			return

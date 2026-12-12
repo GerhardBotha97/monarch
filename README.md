@@ -186,6 +186,17 @@ scan mode, max turns, max budget, fail-on severity, custom instruction and skill
 timeout, turbo, coverage, task mode and planner options. Arbitrary targets and commands are never
 accepted.
 
+Strix uses bounded, non-streaming LLM calls by default so a slow provider response fails or retries
+instead of stalling the scan. Tune `STRIX_LLM_TIMEOUT`, `STRIX_LLM_STREAM_FIRST_EVENT_TIMEOUT`,
+`STRIX_LLM_STREAM_IDLE_TIMEOUT`, `STRIX_LLM_STREAM_TOTAL_TIMEOUT` and `STRIX_LLM_DISABLE_STREAMING`
+in `.env` if your provider requires streaming.
+
+The Artex panel and runner share the `artex-data` volume; the runner bind-mounts the volume's host
+path into each task worker. `ARTEX_HOST_WORKSPACE_ROOT` defaults to the path for the pinned
+`monarch-lab-artex` Compose project and only needs overriding if the project or volume name changes.
+Artex launches use the normal plan-then-execute flow (not a seed intent) so each worker gets the full
+run budget; the lab goal also asks the agent to keep individual commands bounded.
+
 For a complete lab reset:
 
 ```bash
@@ -301,8 +312,10 @@ Monarch is a **private preview**, not production-ready.
 
 - The lab profile is lab-only. It mounts the Docker socket, runs intentionally vulnerable Juice Shop
   and must never be exposed to untrusted users.
-- Artex currently hits a sandbox workspace `chdir` error in this environment. Strix can stall on long
-  LLM calls and timeouts.
+- Artex 0.7.1 can pause a task if a single sandbox command outlives the current run budget. The lab
+  launch flow uses the planner (avoiding the smaller seed-intent cap) and asks the agent to keep
+  commands bounded. Strix long-call stalls are bounded by the `STRIX_LLM_*` timeouts and the
+  non-streaming default.
 - PostgreSQL row-level security is not implemented; workspace isolation is application-enforced.
 - Login rate limiting is per gateway instance, not distributed.
 - Reports and artifacts remain in PostgreSQL; S3/object-storage offload is not implemented.
